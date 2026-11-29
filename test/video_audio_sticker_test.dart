@@ -809,6 +809,82 @@ void main() {
         expect(addStickerPackCalls, equals(1));
       },
     );
+
+    testWidgets(
+      'Explore page shows circular WhatsApp Chatbot button at top-right with Ya/Tidak confirmation modal',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(430, 932);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final launchedUris = <Uri>[];
+        AudioStickerBotService().resetForTesting(customDir: tempDir.path);
+        AudioStickerBotService.mockHttpClientFactory = () => _FakeBotHttpClient(
+              onRequest: (method, uri, body) => (
+                200,
+                jsonEncode({
+                  'bridge_url': 'https://sticko-test.trycloudflare.com',
+                  'bot_whatsapp_number': '6285165569106',
+                }),
+              ),
+            );
+        AudioStickerBotService.mockUrlLauncher = (deepUri, webUri) async {
+          launchedUris.add(deepUri);
+          return true;
+        };
+        addTearDown(() {
+          AudioStickerBotService.mockHttpClientFactory = null;
+          AudioStickerBotService.mockUrlLauncher = null;
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(theme: ThemeData.dark(), home: const HomeScreen()),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Verify circular Chatbot icon button exists in top-right of Explore header
+        final chatbotBtn = find.byKey(const Key('explore_chatbot_button'));
+        expect(chatbotBtn, findsOneWidget);
+        final btnCenter = tester.getCenter(chatbotBtn);
+        expect(btnCenter.dx, greaterThan(300)); // right side of 430px viewport
+        expect(btnCenter.dy, lessThan(120)); // top AppBar region
+
+        // 2. Tap button -> shows confirmation modal with info and Tidak / Ya, Lanjutkan
+        await tester.tap(chatbotBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('explore_chatbot_modal')), findsOneWidget);
+        expect(find.text('Chatbot WhatsApp Sticko'), findsOneWidget);
+        expect(find.text('Tidak'), findsOneWidget);
+        expect(find.text('Ya, Lanjutkan'), findsOneWidget);
+
+        // 3. Tap Tidak -> dismisses modal without opening WhatsApp
+        await tester.tap(find.byKey(const Key('chatbot_modal_cancel_button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('explore_chatbot_modal')), findsNothing);
+        expect(launchedUris, isEmpty);
+
+        // 4. Tap button again -> tap Ya, Lanjutkan -> opens WhatsApp chat with !menu
+        await tester.tap(chatbotBtn);
+        await tester.pumpAndSettle();
+        await tester.runAsync(() async {
+          await tester.tap(
+            find.byKey(const Key('chatbot_modal_confirm_button')),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        });
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('explore_chatbot_modal')), findsNothing);
+        expect(launchedUris.length, equals(1));
+        expect(
+          launchedUris.first.toString(),
+          equals('whatsapp://send?phone=6285165569106&text=!menu'),
+        );
+        expect(launchedUris.first.queryParameters['text'], equals('!menu'));
+      },
+    );
   });
 }
 

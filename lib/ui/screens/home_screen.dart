@@ -7,10 +7,12 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:sticker_flutter/config/developer_sticker_packs.dart';
 import 'package:sticker_flutter/services/app_update_notification_service.dart';
 import 'package:sticker_flutter/services/app_update_service.dart';
+import 'package:sticker_flutter/services/audio_sticker_bot_service.dart';
 import 'package:sticker_flutter/services/sticker_pack_manager.dart';
 import 'package:sticker_flutter/services/whatsapp_stickers_service.dart';
 import 'package:sticker_flutter/ui/screens/account_screen.dart';
 import 'package:sticker_flutter/ui/screens/pack_detail_screen.dart';
+import 'package:sticker_flutter/ui/widgets/app_notification.dart';
 import 'package:sticker_flutter/ui/widgets/create_pack_dialog.dart';
 import 'package:sticker_flutter/ui/widgets/floating_pill_nav_bar.dart';
 
@@ -156,6 +158,151 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _showWhatsAppChatbotModal() async {
+    final shouldContinue = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const Key('explore_chatbot_modal'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF25D366), Color(0xFF128C7E)],
+                ),
+              ),
+              child: const Icon(
+                Icons.smart_toy_rounded,
+                color: Colors.white,
+                size: 22,
+              ),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Text(
+                'Chatbot WhatsApp Sticko',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Anda akan diarahkan ke chat WhatsApp Chatbot resmi Sticko untuk membuat stiker audio, stiker foto/video, stiker meme, hingga konversi media langsung dari chat.',
+              style: TextStyle(fontSize: 13.5, height: 1.45),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFF25D366).withAlpha(22),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: const Color(0xFF25D366).withAlpha(75),
+                ),
+              ),
+              child: const Text(
+                'Pesan awal "!menu" akan disiapkan otomatis. Lanjutkan membuka WhatsApp?',
+                style: TextStyle(fontSize: 12.5, height: 1.4),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            key: const Key('chatbot_modal_cancel_button'),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Tidak'),
+          ),
+          FilledButton(
+            key: const Key('chatbot_modal_confirm_button'),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF25D366),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Ya, Lanjutkan'),
+          ),
+        ],
+      ),
+    );
+
+    if (shouldContinue != true || !mounted) return;
+
+    final opened = await AudioStickerBotService().openBotWhatsAppChat(
+      initialText: '!menu',
+    );
+    if (!opened && mounted) {
+      AppNotification.show(
+        context,
+        message:
+            'Tidak dapat membuka WhatsApp. Pastikan WhatsApp sudah terpasang di perangkat Anda.',
+        isSuccess: false,
+      );
+    }
+  }
+
+  Widget _buildWhatsAppChatbotButton() {
+    return Padding(
+      padding: const EdgeInsets.only(right: 14),
+      child: Center(
+        child: Tooltip(
+          message: 'Chatbot WhatsApp Sticko',
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF25D366), Color(0xFF128C7E)],
+              ),
+              border: Border.all(
+                color: Colors.white.withAlpha(70),
+                width: 1.2,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF25D366).withAlpha(85),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Material(
+              color: Colors.transparent,
+              shape: const CircleBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                key: const Key('explore_chatbot_button'),
+                customBorder: const CircleBorder(),
+                onTap: _showWhatsAppChatbotModal,
+                child: const Center(
+                  child: Icon(
+                    Icons.smart_toy_rounded,
+                    color: Colors.white,
+                    size: 21,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -206,6 +353,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                 letterSpacing: 0.5,
                               ),
                             ),
+                            actions: [
+                              _buildWhatsAppChatbotButton(),
+                            ],
                           ),
                           Expanded(
                             child: _manager.isLoading

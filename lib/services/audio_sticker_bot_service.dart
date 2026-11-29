@@ -62,6 +62,7 @@ class AudioStickerBotService extends ChangeNotifier {
   static const String defaultRemoteServerConfigUrl =
       'https://raw.githubusercontent.com/vikri546/sticko/main/audio_bot_server.json';
   static const String defaultLocalTermuxUrl = 'http://127.0.0.1:3100';
+  static const String defaultBotWhatsAppNumber = '6285165569106';
 
   String _bridgeUrl = '';
   String _remoteBridgeUrl = '';
@@ -76,6 +77,9 @@ class AudioStickerBotService extends ChangeNotifier {
 
   @visibleForTesting
   static HttpClient Function()? mockHttpClientFactory;
+
+  @visibleForTesting
+  static Future<bool> Function(Uri deepUri, Uri webUri)? mockUrlLauncher;
 
   String get bridgeUrl => _bridgeUrl;
   String get remoteBridgeUrl => _remoteBridgeUrl;
@@ -103,6 +107,7 @@ class AudioStickerBotService extends ChangeNotifier {
     _lastRemoteFetchAt = null;
     _customStorageDir = customDir;
     mockHttpClientFactory = null;
+    mockUrlLauncher = null;
     notifyListeners();
   }
 
@@ -554,20 +559,34 @@ class AudioStickerBotService extends ChangeNotifier {
     return sendItemsViaBridge(items: items, customClient: customClient);
   }
 
-  /// Open direct WhatsApp chat to the Chatbot number (anti-spam first greeting `!ping` or `!sa`).
-  Future<bool> openBotWhatsAppChat({String? botPhoneOverride}) async {
+  /// Open direct WhatsApp chat to the official Sticko Chatbot number (defaulting to `!menu`).
+  Future<bool> openBotWhatsAppChat({
+    String? botPhoneOverride,
+    String initialText = '!menu',
+  }) async {
     await loadConfig();
     if (_remoteBotWhatsAppNumber.isEmpty) {
-      await fetchCentralizedBridgeUrl();
+      try {
+        await fetchCentralizedBridgeUrl();
+      } catch (_) {}
     }
-    final candidate = (botPhoneOverride != null && botPhoneOverride.trim().isNotEmpty)
-        ? botPhoneOverride
-        : botWhatsAppNumber;
+    final candidate =
+        (botPhoneOverride != null && botPhoneOverride.trim().isNotEmpty)
+            ? botPhoneOverride
+            : (botWhatsAppNumber.isNotEmpty
+                ? botWhatsAppNumber
+                : defaultBotWhatsAppNumber);
     final botDigits = normalizePhoneNumber(candidate);
     if (botDigits == null) return false;
 
-    final deepUri = Uri.parse('whatsapp://send?phone=$botDigits&text=!ping');
-    final webUri = Uri.parse('https://wa.me/$botDigits?text=!ping');
+    final encodedText = Uri.encodeComponent(initialText.trim());
+    final deepUri = Uri.parse('whatsapp://send?phone=$botDigits&text=$encodedText');
+    final webUri = Uri.parse('https://wa.me/$botDigits?text=$encodedText');
+
+    if (mockUrlLauncher != null) {
+      return mockUrlLauncher!(deepUri, webUri);
+    }
+
     try {
       if (await canLaunchUrl(deepUri)) {
         return await launchUrl(deepUri, mode: LaunchMode.externalApplication);
