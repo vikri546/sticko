@@ -885,6 +885,78 @@ void main() {
         expect(launchedUris.first.queryParameters['text'], equals('!menu'));
       },
     );
+
+    test(
+      'processVideoToStickerWithAudio preserves native 30 FPS frames & exact millisecond durations under 500 KB',
+      () async {
+        // Generate 90 smooth moving frames (3.0s at 30 FPS) with exact millisecond durations summing to 3000ms
+        final frames30fps = <Uint8List>[];
+        final exactDurations = <int>[];
+        int prevMs = 0;
+        for (int i = 0; i < 90; i++) {
+          final frame = img.Image(width: 480, height: 480, numChannels: 4);
+          img.fill(frame, color: img.ColorRgba8(24, 52, 86, 255));
+          final x = 40 + ((i * 4) % 320);
+          img.fillRect(
+            frame,
+            x1: x,
+            y1: 180,
+            x2: x + 90,
+            y2: 270,
+            color: img.ColorRgba8(240, 154, 6, 255),
+          );
+          frames30fps.add(Uint8List.fromList(img.encodeWebP(frame)));
+          final nextMs = (((i + 1) * 3000) / 90).floor();
+          exactDurations.add((nextMs - prevMs).clamp(16, 10000));
+          prevMs = nextMs;
+        }
+
+        final audioFile = File('${tempDir.path}/smooth_30fps.m4a')
+          ..writeAsBytesSync([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]);
+
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel('com.pkri.sticko/stickers'),
+          (MethodCall call) async {
+            if (call.method == 'extractVideoStickerWithAudio') {
+              return {
+                'ok': true,
+                'hasAudio': true,
+                'frames': frames30fps,
+                'frameDurationMs': 33,
+                'frameDurations': exactDurations,
+                'totalDurationMs': 3000,
+                'originalDurationMs': 3000,
+                'audioFilePath': audioFile.path,
+                'audioExtension': 'm4a',
+              };
+            }
+            return null;
+          },
+        );
+
+        final result =
+            await StickerImageProcessor.processVideoToStickerWithAudio(
+          videoPath: '${tempDir.path}/smooth_30fps.mp4',
+          tempOutputDirPath: tempDir.path,
+        );
+
+        expect(result.webpBytes.lengthInBytes, lessThanOrEqualTo(500 * 1024));
+        expect(StickerImageProcessor.isAnimatedWebp(result.webpBytes), isTrue);
+
+        final decoded = img.decodeWebP(result.webpBytes);
+        expect(decoded, isNotNull);
+        expect(decoded!.width, equals(512));
+        expect(decoded.height, equals(512));
+        // All 90 native 30 FPS frames preserved with zero FPS drop!
+        expect(decoded.numFrames, equals(90));
+        final totalDurMs = decoded.frames.fold<int>(
+          0,
+          (sum, f) => sum + f.frameDuration,
+        );
+        expect(totalDurMs, closeTo(3000, 35));
+      },
+    );
   });
 }
 

@@ -33,6 +33,7 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URL
 import java.nio.ByteBuffer
+import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
 
@@ -1177,6 +1178,63 @@ class MainActivity : FlutterActivity() {
         return null
     }
 
+    private fun probeVideoFrameRate(videoPath: String): Double {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(videoPath)
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME)
+                if (mime != null && mime.startsWith("video/") && format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                    val fps = try {
+                        format.getInteger(MediaFormat.KEY_FRAME_RATE).toDouble()
+                    } catch (_: Exception) {
+                        try {
+                            format.getFloat(MediaFormat.KEY_FRAME_RATE).toDouble()
+                        } catch (_: Exception) {
+                            0.0
+                        }
+                    }
+                    if (fps in 5.0..240.0) return fps
+                }
+            }
+            0.0
+        } catch (_: Exception) {
+            0.0
+        } finally {
+            try {
+                extractor.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun encodeFrameToWebpBytes(bitmap: Bitmap, maxDim: Int): ByteArray {
+        val finalBmp = if (bitmap.width > maxDim || bitmap.height > maxDim) {
+            val s = minOf(maxDim.toFloat() / bitmap.width, maxDim.toFloat() / bitmap.height)
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * s).roundToInt().coerceAtLeast(1),
+                (bitmap.height * s).roundToInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            bitmap
+        }
+
+        val baos = ByteArrayOutputStream()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            finalBmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, 92, baos)
+        } else {
+            @Suppress("DEPRECATION")
+            finalBmp.compress(Bitmap.CompressFormat.WEBP, 92, baos)
+        }
+        if (finalBmp !== bitmap) {
+            finalBmp.recycle()
+        }
+        return baos.toByteArray()
+    }
+
     private fun processVideoWithAudioFile(
         videoFile: File,
         outputDir: File,
@@ -1240,63 +1298,109 @@ class MainActivity : FlutterActivity() {
                 ?.toIntOrNull() ?: 0
             val orientedW = if (rotation == 90 || rotation == 270) rawHeight else rawWidth
             val orientedH = if (rotation == 90 || rotation == 270) rawWidth else rawHeight
-            val maxDim = 384
+            // Match Dart StickerImageProcessor.targetInnerBox (480px) so frames are never upscaled & blurred
+            val maxDim = 480
             val scale = minOf(
                 maxDim.toFloat() / orientedW.coerceAtLeast(1),
                 maxDim.toFloat() / orientedH.coerceAtLeast(1),
                 1.0f
             )
-            val targetW = (orientedW * scale).toInt().coerceAtLeast(1)
-            val targetH = (orientedH * scale).toInt().coerceAtLeast(1)
+            val targetW = (orientedW * scale).roundToInt().coerceAtLeast(1)
+            val targetH = (orientedH * scale).roundToInt().coerceAtLeast(1)
 
-            val targetFrames = when {
-                effectiveDurationMs <= 3000 -> ((effectiveDurationMs * 12) / 1000).coerceIn(8, 36)
-                effectiveDurationMs <= 6000 -> ((effectiveDurationMs * 10) / 1000).coerceIn(24, 60)
-                else -> ((effectiveDurationMs * 8) / 1000).coerceIn(48, 72)
+            val totalVideoFrames = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
+                    ?.toIntOrNull() ?: 0
+            } else {
+                0
             }
-            val intervalUs = (effectiveDurationMs * 1000L) / targetFrames
-            val frameDurationMs = (effectiveDurationMs / targetFrames).coerceAtLeast(40)
+            val metaFps = probeVideoFrameRate(videoFile.absolutePath)
+            val inferredFps = when {
+                metaFps > 0.0 -> metaFps
+                totalVideoFrames > 1 && videoDurationMs > 0L ->
+                    (totalVideoFrames * 1000.0) / videoDurationMs.toDouble()
+                else -> 24.0
+            }
+            // Preserve exact native FPS up to 30fps (clean 2:1 cadence for 60fps videos)
+            val targetFps = if (inferredFps > 36.0) 30.0 else inferredFps.coerceIn(10.0, 30.0)
+            val maxExtractFrames = 240
+            val targetFrames = ((effectiveDurationMs * targetFps) / 1000.0)
+                .roundToInt()
+                .coerceIn(2, maxExtractFrames)
+
             val frameByteArrays = ArrayList<ByteArray>(targetFrames)
 
-            for (i in 0 until targetFrames) {
-                val timeUs = i * intervalUs
-                val bitmap: Bitmap? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                    retriever.getScaledFrameAtTime(
-                        timeUs,
-                        MediaMetadataRetriever.OPTION_CLOSEST,
-                        targetW,
-                        targetH
-                    ) ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-                } else {
-                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+            // Fast sequential hardware frame extraction on Android 9+ (API 28+): avoids keyframe seek jitter
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && totalVideoFrames > 1) {
+                try {
+                    val framesInWindow = ((totalVideoFrames.toDouble() * effectiveDurationMs) /
+                        videoDurationMs.coerceAtLeast(1L))
+                        .roundToInt()
+                        .coerceIn(2, totalVideoFrames)
+                    val desiredCount = minOf(targetFrames, framesInWindow)
+                    val wantedIndices = LinkedHashSet<Int>(desiredCount)
+                    for (k in 0 until desiredCount) {
+                        val idx = if (desiredCount <= 1) 0 else
+                            ((k.toLong() * (framesInWindow - 1)) / (desiredCount - 1)).toInt()
+                                .coerceIn(0, framesInWindow - 1)
+                        wantedIndices.add(idx)
+                    }
+
+                    val batchSize = 6
+                    var cursor = 0
+                    while (cursor < framesInWindow) {
+                        val count = minOf(batchSize, framesInWindow - cursor)
+                        val batchEnd = cursor + count
+                        var batchHasWanted = false
+                        for (j in cursor until batchEnd) {
+                            if (wantedIndices.contains(j)) {
+                                batchHasWanted = true
+                                break
+                            }
+                        }
+                        if (batchHasWanted) {
+                            val batch = retriever.getFramesAtIndex(cursor, count)
+                            for (offset in batch.indices) {
+                                val bmp = batch[offset]
+                                try {
+                                    if (wantedIndices.contains(cursor + offset)) {
+                                        frameByteArrays.add(encodeFrameToWebpBytes(bmp, maxDim))
+                                    }
+                                } finally {
+                                    bmp.recycle()
+                                }
+                            }
+                        }
+                        cursor = batchEnd
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Sequential getFramesAtIndex failed, falling back to timestamp seek", e)
+                    frameByteArrays.clear()
                 }
+            }
 
-                if (bitmap != null) {
-                    val finalBmp = if (bitmap.width > maxDim || bitmap.height > maxDim) {
-                        val s = minOf(maxDim.toFloat() / bitmap.width, maxDim.toFloat() / bitmap.height)
-                        Bitmap.createScaledBitmap(
-                            bitmap,
-                            (bitmap.width * s).toInt().coerceAtLeast(1),
-                            (bitmap.height * s).toInt().coerceAtLeast(1),
-                            true
-                        )
+            // Fallback for Android < 9 or variable/unindexed containers
+            if (frameByteArrays.isEmpty()) {
+                val intervalUs = (effectiveDurationMs * 1000L) / targetFrames.coerceAtLeast(1)
+                for (i in 0 until targetFrames) {
+                    val timeUs = i * intervalUs
+                    val bitmap: Bitmap? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        retriever.getScaledFrameAtTime(
+                            timeUs,
+                            MediaMetadataRetriever.OPTION_CLOSEST,
+                            targetW,
+                            targetH
+                        ) ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
                     } else {
-                        bitmap
+                        retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
                     }
-
-                    val baos = ByteArrayOutputStream()
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        finalBmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, 86, baos)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        finalBmp.compress(Bitmap.CompressFormat.WEBP, 86, baos)
+                    if (bitmap != null) {
+                        try {
+                            frameByteArrays.add(encodeFrameToWebpBytes(bitmap, maxDim))
+                        } finally {
+                            bitmap.recycle()
+                        }
                     }
-                    frameByteArrays.add(baos.toByteArray())
-
-                    if (finalBmp !== bitmap) {
-                        finalBmp.recycle()
-                    }
-                    bitmap.recycle()
                 }
             }
 
@@ -1314,11 +1418,25 @@ class MainActivity : FlutterActivity() {
                 frameByteArrays.add(frameByteArrays[0])
             }
 
+            // Distribute exact millisecond durations so total animation time matches audio without drift
+            val actualCount = frameByteArrays.size
+            val frameDurations = ArrayList<Int>(actualCount)
+            var prevMs = 0
+            for (k in 0 until actualCount) {
+                val nextMs = (((k + 1).toLong() * effectiveDurationMs) / actualCount).toInt()
+                frameDurations.add((nextMs - prevMs).coerceAtLeast(16))
+                prevMs = nextMs
+            }
+            val avgFrameDurationMs = (effectiveDurationMs.toDouble() / actualCount)
+                .roundToInt()
+                .coerceAtLeast(16)
+
             return mapOf(
                 "ok" to true,
                 "hasAudio" to true,
                 "frames" to frameByteArrays,
-                "frameDurationMs" to frameDurationMs,
+                "frameDurationMs" to avgFrameDurationMs,
+                "frameDurations" to frameDurations,
                 "totalDurationMs" to effectiveDurationMs,
                 "originalDurationMs" to videoDurationMs.toInt(),
                 "audioFilePath" to audioFile.absolutePath,

@@ -239,6 +239,7 @@ class ExtractedVideoStickerData {
   final bool hasAudio;
   final List<Uint8List> frames;
   final int frameDurationMs;
+  final List<int> frameDurations;
   final int totalDurationMs;
   final int originalDurationMs;
   final String? audioFilePath;
@@ -251,6 +252,7 @@ class ExtractedVideoStickerData {
     this.hasAudio = false,
     this.frames = const [],
     this.frameDurationMs = 100,
+    this.frameDurations = const [],
     this.totalDurationMs = 0,
     this.originalDurationMs = 0,
     this.audioFilePath,
@@ -566,6 +568,13 @@ class WhatsAppStickersService {
           .whereType<Uint8List>()
           .toList();
       final frameDurationMs = (res['frameDurationMs'] as num?)?.toInt() ?? 100;
+      final rawFrameDurations = res['frameDurations'] as List<dynamic>?;
+      final frameDurations = rawFrameDurations == null
+          ? const <int>[]
+          : rawFrameDurations
+              .whereType<num>()
+              .map((n) => n.toInt().clamp(16, maxDurationMs))
+              .toList();
       final totalDurationMs = (res['totalDurationMs'] as num?)?.toInt() ?? 0;
       final originalDurationMs =
           (res['originalDurationMs'] as num?)?.toInt() ?? totalDurationMs;
@@ -575,6 +584,7 @@ class WhatsAppStickersService {
         hasAudio: hasAudio,
         frames: frames,
         frameDurationMs: frameDurationMs,
+        frameDurations: frameDurations,
         totalDurationMs: totalDurationMs,
         originalDurationMs: originalDurationMs,
         audioFilePath: res['audioFilePath'] as String?,

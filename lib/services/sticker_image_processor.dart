@@ -275,6 +275,9 @@ class StickerImageProcessor {
     final processedWebp = await processAnimatedToStickerWebp(
       frames: extracted.frames,
       frameDurationMs: extracted.frameDurationMs,
+      frameDurations: extracted.frameDurations.isNotEmpty
+          ? extracted.frameDurations
+          : null,
       maxDurationMs: maxDurationMs,
       maxBytes: maxBytes,
     );
@@ -631,6 +634,7 @@ class StickerImageProcessor {
     Uint8List? bytes,
     List<Uint8List>? frames,
     int? frameDurationMs,
+    List<int>? frameDurations,
     int maxDurationMs = 10000,
     int maxBytes = maxAnimatedFileSizeBytes,
   }) async {
@@ -656,6 +660,7 @@ class StickerImageProcessor {
       'bytes': bytes,
       'frames': frames,
       'frameDurationMs': frameDurationMs,
+      'frameDurations': frameDurations,
       'maxDurationMs': maxDurationMs,
       'maxBytes': maxBytes,
     });
@@ -917,7 +922,7 @@ class StickerImageProcessor {
     final maxDurationMs = (map['maxDurationMs'] as int?) ?? 10000;
     final maxBytes = (map['maxBytes'] as int?) ?? maxAnimatedFileSizeBytes;
 
-    const int maxWorkingFrames = 120;
+    const int maxWorkingFrames = 240;
     List<img.Image> frameImages = [];
     List<int> frameDurations = [];
 
@@ -1025,15 +1030,30 @@ class StickerImageProcessor {
         frameDurations = sourceDurations;
       }
     } else if (rawFrames != null && rawFrames.isNotEmpty) {
-      for (final fBytes in rawFrames) {
-        final decoded = img.decodeImage(fBytes);
+      final explicitDurs =
+          (map['frameDurations'] as List<dynamic>?)?.cast<int>();
+      for (int i = 0; i < rawFrames.length; i++) {
+        final decoded = img.decodeImage(rawFrames[i]);
         if (decoded != null) {
           frameImages.add(_toStandaloneRgbaFrame(decoded));
-          frameDurations.add(defaultFrameDuration);
+          final d = (explicitDurs != null && i < explicitDurs.length && explicitDurs[i] >= 16)
+              ? explicitDurs[i]
+              : defaultFrameDuration;
+          frameDurations.add(d);
         }
       }
       if (frameImages.isEmpty) {
         throw Exception('Gagal membaca frame animasi.');
+      }
+      if (frameImages.length > maxWorkingFrames) {
+        final resampled = _resampleGenericUniformly(
+          frameImages,
+          frameDurations,
+          maxWorkingFrames,
+          maxDurationMs,
+        );
+        frameImages = resampled.items;
+        frameDurations = resampled.durations;
       }
     } else {
       throw Exception('Data animasi tidak valid.');
@@ -1080,12 +1100,14 @@ class StickerImageProcessor {
         if (targetWidth <= 0) targetWidth = 1;
         if (targetHeight <= 0) targetHeight = 1;
 
-        final resized = img.copyResize(
-          src,
-          width: targetWidth,
-          height: targetHeight,
-          interpolation: img.Interpolation.linear,
-        );
+        final resized = (src.width == targetWidth && src.height == targetHeight)
+            ? src
+            : img.copyResize(
+                src,
+                width: targetWidth,
+                height: targetHeight,
+                interpolation: img.Interpolation.linear,
+              );
 
         final dstX = (stickerDimension - resized.width) ~/ 2;
         final dstY = (stickerDimension - resized.height) ~/ 2;
@@ -1168,8 +1190,9 @@ class StickerImageProcessor {
 
     // Step 2: STILL 100% ORIGINAL FPS — gently scale inner sticker box before ever dropping frames
     for (final cfg in const [
-      (box: 400, tiers: [(q: 40, m: 2, aq: 80), (q: 24, m: 4, aq: 75)]),
-      (box: 336, tiers: [(q: 34, m: 2, aq: 75), (q: 20, m: 4, aq: 70)]),
+      (box: 416, tiers: [(q: 44, m: 2, aq: 82), (q: 26, m: 4, aq: 76)]),
+      (box: 352, tiers: [(q: 36, m: 2, aq: 76), (q: 20, m: 4, aq: 72)]),
+      (box: 288, tiers: [(q: 28, m: 4, aq: 72), (q: 14, m: 4, aq: 68)]),
     ]) {
       final scaledAnim = buildAnimationSequence(frameImages, frameDurations, cfg.box);
       for (final tier in cfg.tiers) {
@@ -1185,11 +1208,12 @@ class StickerImageProcessor {
       }
     }
 
-    // Step 3: Last resort — smooth time-uniform FPS resampling (gradual, never abrupt 50% cliffs)
+    // Step 3: Last resort — smooth time-uniform FPS resampling with high ceilings (no abrupt 60-frame cliff)
     for (final plan in const [
-      (ratio: 0.75, maxCap: 60, box: 384, q1: 35, q2: 22),
-      (ratio: 0.55, maxCap: 42, box: 340, q1: 30, q2: 18),
-      (ratio: 0.38, maxCap: 28, box: 300, q1: 25, q2: 15),
+      (ratio: 0.80, maxCap: 180, box: 352, q1: 28, q2: 16),
+      (ratio: 0.65, maxCap: 140, box: 320, q1: 24, q2: 14),
+      (ratio: 0.50, maxCap: 100, box: 288, q1: 20, q2: 12),
+      (ratio: 0.38, maxCap: 72, box: 256, q1: 18, q2: 12),
     ]) {
       final targetCount =
           (frameImages.length * plan.ratio).round().clamp(2, plan.maxCap);
@@ -1210,8 +1234,8 @@ class StickerImageProcessor {
         final candidate = encodeLossyWebp(
           resampledAnim,
           quality: q,
-          method: q >= 30 ? 2 : 4,
-          alphaQuality: 75,
+          method: q >= 28 ? 2 : 4,
+          alphaQuality: 72,
         );
         if (candidate.lengthInBytes <= maxBytes) {
           return toResult(candidate);
@@ -1219,25 +1243,30 @@ class StickerImageProcessor {
       }
     }
 
-    // Fallback: cap to 20 time-uniform frames at 256px inner box to guarantee <= 500 KB
-    final fallbackResampled = _resampleGenericUniformly(
-      frameImages,
-      frameDurations,
-      frameImages.length > 20 ? 20 : frameImages.length,
-      maxDurationMs,
-    );
-    final fallbackAnim = buildAnimationSequence(
-      fallbackResampled.items,
-      fallbackResampled.durations,
-      256,
-    );
-    final webpBytes = encodeLossyWebp(
-      fallbackAnim,
-      quality: 15,
-      method: 4,
-      alphaQuality: 65,
-    );
-    return toResult(webpBytes);
+    // Fallback: keep as many time-uniform frames as possible while guaranteeing <= 500 KB
+    for (final cap in const [48, 32, 20]) {
+      final fallbackResampled = _resampleGenericUniformly(
+        frameImages,
+        frameDurations,
+        frameImages.length > cap ? cap : frameImages.length,
+        maxDurationMs,
+      );
+      final fallbackAnim = buildAnimationSequence(
+        fallbackResampled.items,
+        fallbackResampled.durations,
+        cap >= 32 ? 256 : 224,
+      );
+      final webpBytes = encodeLossyWebp(
+        fallbackAnim,
+        quality: 14,
+        method: 4,
+        alphaQuality: 65,
+      );
+      if (webpBytes.lengthInBytes <= maxBytes || cap == 20) {
+        return toResult(webpBytes);
+      }
+    }
+    return toResult(probeBytes);
   }
 
   /// Quantize colors while strictly preserving the alpha channel.
@@ -1617,17 +1646,33 @@ class StickerImageProcessor {
       }
     }
 
-    // Fallback for dense high-frame-count clips: time-uniform resample while preserving crop/zoom
-    for (final ratio in const [0.7, 0.5, 0.35]) {
-      final targetCount = (fullFrames.length * ratio).round().clamp(2, 45);
+    // Step 2: STILL 100% ORIGINAL FPS at gentler scale before dropping any frames
+    for (final dim in const [416, 352]) {
+      final scaledFrames = renderTransformedFrames(dim);
+      for (final q in const [36, 20, 14]) {
+        final encoded = encodeAnim(scaledFrames, durations, q, 4, 72);
+        if (encoded.lengthInBytes <= maxBytes) {
+          return encoded;
+        }
+      }
+    }
+
+    // Step 3: Last resort for ultra-dense clips — preserve high FPS ceilings while keeping crop/zoom
+    for (final plan in const [
+      (ratio: 0.80, maxCap: 160, dim: 384),
+      (ratio: 0.60, maxCap: 110, dim: 352),
+      (ratio: 0.42, maxCap: 72, dim: 320),
+    ]) {
+      final targetCount = (fullFrames.length * plan.ratio).round().clamp(2, plan.maxCap);
       if (targetCount >= fullFrames.length) continue;
+      final resampledFrames = renderTransformedFrames(plan.dim);
       final resampled = _resampleGenericUniformly(
-        fullFrames,
+        resampledFrames,
         durations,
         targetCount,
         10000,
       );
-      for (final q in const [32, 20, 14]) {
+      for (final q in const [28, 18, 14]) {
         final encoded = encodeAnim(resampled.items, resampled.durations, q, 4, 70);
         if (encoded.lengthInBytes <= maxBytes) {
           return encoded;
@@ -1635,11 +1680,11 @@ class StickerImageProcessor {
       }
     }
 
-    final compactFrames = renderTransformedFrames(360);
+    final compactFrames = renderTransformedFrames(320);
     final capped = _resampleGenericUniformly(
       compactFrames,
       durations,
-      compactFrames.length > 20 ? 20 : compactFrames.length,
+      compactFrames.length > 36 ? 36 : compactFrames.length,
       10000,
     );
     return encodeAnim(capped.items, capped.durations, 14, 4, 65);

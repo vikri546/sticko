@@ -574,3 +574,33 @@ test('end-to-end execution of ALL commands via real MediaSender & Baileys MEDIA_
     await cleanupDir(workDir);
   }
 });
+
+test('convertVideoToAnimatedWebpBuffer preserves native 30 FPS smoothness under 500 KB', async () => {
+  const workDir = await createTempWorkDir();
+  try {
+    const vid30Path = path.join(workDir, 'smooth_30fps.mp4');
+    await execFileAsync('ffmpeg', [
+      '-y',
+      '-f', 'lavfi', '-i', 'color=c=0x1e3a5f:s=720x720:r=30:d=3',
+      '-f', 'lavfi', '-i', 'color=c=0xf09a06:s=160x160:r=30:d=3',
+      '-filter_complex', "[0:v][1:v]overlay=x='(W-w)/2+160*sin(2*PI*t/2)':y='(H-h)/2+100*cos(2*PI*t/3)'",
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+      vid30Path,
+    ]);
+
+    const info = await probeMediaInfo(vid30Path);
+    assert.ok(info.fps >= 29 && info.fps <= 31, `Expected ~30fps source, got ${info.fps}`);
+
+    const webpBuf = await convertVideoToAnimatedWebpBuffer(vid30Path, workDir);
+    assert.equal(isAnimatedWebp(webpBuf), true);
+    assert.ok(webpBuf.byteLength <= 496 * 1024, `Exceeded 496KB: ${webpBuf.byteLength}`);
+
+    const { frames } = extractAnimatedWebpFrames(webpBuf);
+    const totalMs = frames.reduce((acc, f) => acc + f.durationMs, 0);
+    const effectiveFps = (frames.length * 1000) / Math.max(totalMs, 1);
+    assert.ok(frames.length >= 75, `Expected ~90 frames (30fps), got ${frames.length}`);
+    assert.ok(effectiveFps >= 25, `Expected >=25fps preserved, got ${effectiveFps.toFixed(1)}fps`);
+  } finally {
+    await cleanupDir(workDir);
+  }
+});

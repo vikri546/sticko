@@ -59,6 +59,22 @@ export function findAvailableFontPath() {
   return null;
 }
 
+function parseFrameRateFraction(rateStr) {
+  const raw = String(rateStr || '').trim();
+  if (!raw || raw === '0/0') return 0;
+  if (raw.includes('/')) {
+    const [numStr, denStr] = raw.split('/');
+    const num = Number(numStr);
+    const den = Number(denStr);
+    if (Number.isFinite(num) && Number.isFinite(den) && den > 0) {
+      return num / den;
+    }
+    return 0;
+  }
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
 export async function probeMediaInfo(filePath) {
   try {
     const { stdout } = await runBin('ffprobe', [
@@ -74,15 +90,19 @@ export async function probeMediaInfo(filePath) {
     const videoStream = (data.streams || []).find((s) => s.codec_type === 'video');
     const audioStream = (data.streams || []).find((s) => s.codec_type === 'audio');
     const duration = parseFloat(data.format?.duration || videoStream?.duration || audioStream?.duration || '0');
+    const avgFps = parseFrameRateFraction(videoStream?.avg_frame_rate);
+    const rFps = parseFrameRateFraction(videoStream?.r_frame_rate);
+    const fps = avgFps > 0 && avgFps <= 240 ? avgFps : (rFps > 0 && rFps <= 240 ? rFps : 0);
     return {
       duration: Number.isFinite(duration) && duration > 0 ? duration : 0,
       width: Number(videoStream?.width || 0),
       height: Number(videoStream?.height || 0),
+      fps,
       hasVideo: Boolean(videoStream),
       hasAudio: Boolean(audioStream),
     };
   } catch (_) {
-    return { duration: 0, width: 0, height: 0, hasVideo: false, hasAudio: false };
+    return { duration: 0, width: 0, height: 0, fps: 0, hasVideo: false, hasAudio: false };
   }
 }
 
@@ -247,46 +267,48 @@ export async function convertImageToStaticWebpBuffer(inputPath, workDir) {
   return lastBuf;
 }
 
-export async function convertVideoToAnimatedWebpBuffer(inputPath, workDir) {
-  const tiers = [
-    { fps: 12, scale: 480, q: 55 },
-    { fps: 10, scale: 400, q: 40 },
-    { fps: 8, scale: 320, q: 28 },
-  ];
+let preferredAnimatedWebpCodec = null;
 
-  for (const tier of tiers) {
-    const outPath = path.join(workDir, `sticker_${tier.fps}_${Date.now()}.webp`);
-    const vf = `fps=${tier.fps},scale=${tier.scale}:${tier.scale}:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`;
-    await runBin('ffmpeg', [
-      '-y',
-      '-i',
-      inputPath,
-      '-an',
-      '-t',
-      '10',
-      '-vf',
-      vf,
-      '-vcodec',
-      'libwebp',
-      '-lossless',
-      '0',
-      '-compression_level',
-      '4',
-      '-q:v',
-      String(tier.q),
-      '-loop',
-      '0',
-      '-preset',
-      'default',
-      outPath,
-    ]);
-    const buf = await fs.promises.readFile(outPath);
-    if (buf.byteLength <= ANIMATED_STICKER_MAX_BYTES) {
-      return buf;
-    }
+async function resolveAnimatedWebpCodec() {
+  if (preferredAnimatedWebpCodec) return preferredAnimatedWebpCodec;
+  try {
+    const { stdout } = await runBin('ffmpeg', ['-hide_banner', '-encoders']);
+    preferredAnimatedWebpCodec = String(stdout || '').includes('libwebp_anim')
+      ? 'libwebp_anim'
+      : 'libwebp';
+  } catch (_) {
+    preferredAnimatedWebpCodec = 'libwebp';
   }
+  return preferredAnimatedWebpCodec;
+}
 
-  const fallbackPath = path.join(workDir, `sticker_fallback_${Date.now()}.webp`);
+function resolveTargetStickerFps(sourceFps) {
+  if (!Number.isFinite(sourceFps) || sourceFps <= 0) return 24;
+  // Clean 2:1 integer cadence for 60fps videos (30fps), otherwise preserve exact native FPS up to 30fps
+  if (sourceFps > 36) return 30;
+  return Math.max(8, Math.min(Number(sourceFps.toFixed(2)), 30));
+}
+
+async function encodeAnimatedStickerPass({
+  inputPath,
+  workDir,
+  codec,
+  fps,
+  scale,
+  q,
+  compressionLevel = 6,
+  isFullSquare = false,
+}) {
+  const outPath = path.join(
+    workDir,
+    `sticker_${Math.round(fps)}fps_${scale}_${q}_${Date.now()}_${Math.floor(Math.random() * 1000)}.webp`,
+  );
+  // Square 1:1 full-bleed videos at 512px skip alpha padding (`yuv420p`), cutting file size & boosting sharpness
+  const vf =
+    isFullSquare && scale === 512
+      ? `fps=${fps},scale=512:512:flags=lanczos,format=yuv420p`
+      : `fps=${fps},scale=${scale}:${scale}:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`;
+
   await runBin('ffmpeg', [
     '-y',
     '-i',
@@ -295,18 +317,121 @@ export async function convertVideoToAnimatedWebpBuffer(inputPath, workDir) {
     '-t',
     '10',
     '-vf',
-    'fps=6,scale=256:256:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000',
+    vf,
     '-vcodec',
-    'libwebp',
+    codec,
     '-lossless',
     '0',
+    '-compression_level',
+    String(compressionLevel),
     '-q:v',
-    '20',
+    String(q),
     '-loop',
     '0',
-    fallbackPath,
+    '-preset',
+    'default',
+    outPath,
   ]);
-  return fs.promises.readFile(fallbackPath);
+  return fs.promises.readFile(outPath);
+}
+
+// Preserves original video FPS (up to 30fps) & sharpness using `libwebp_anim` inter-frame compression.
+// Prioritizes quality/scale tuning at 100% original FPS before ever gently stepping FPS down.
+export async function convertVideoToAnimatedWebpBuffer(inputPath, workDir) {
+  const [info, codec] = await Promise.all([
+    probeMediaInfo(inputPath),
+    resolveAnimatedWebpCodec(),
+  ]);
+  const baseFps = resolveTargetStickerFps(info.fps);
+  const aspect = info.width > 0 && info.height > 0 ? info.width / info.height : 0;
+  const isFullSquare = aspect >= 0.96 && aspect <= 1.04;
+
+  // Pass 1: 100% original FPS at full 512px & high quality (fits most normal clips in a single pass!)
+  const probeBuf = await encodeAnimatedStickerPass({
+    inputPath,
+    workDir,
+    codec,
+    fps: baseFps,
+    scale: 512,
+    q: 75,
+    compressionLevel: 6,
+    isFullSquare,
+  });
+  if (probeBuf.byteLength <= ANIMATED_STICKER_MAX_BYTES) {
+    return probeBuf;
+  }
+
+  let bestBuf = probeBuf;
+  const overshoot = probeBuf.byteLength / ANIMATED_STICKER_MAX_BYTES;
+
+  // Stage 1: Keep 100% original FPS at full 512px, adapt quality based on overshoot
+  const stage1Qualities =
+    overshoot <= 1.45 ? [58, 42, 28] : overshoot <= 2.3 ? [42, 26] : [24];
+  for (const q of stage1Qualities) {
+    const buf = await encodeAnimatedStickerPass({
+      inputPath,
+      workDir,
+      codec,
+      fps: baseFps,
+      scale: 512,
+      q,
+      compressionLevel: 6,
+      isFullSquare,
+    });
+    if (buf.byteLength < bestBuf.byteLength) bestBuf = buf;
+    if (buf.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf;
+  }
+
+  // Stage 2: STILL 100% original FPS — gently reduce inner box before touching FPS
+  const stage2Plans =
+    overshoot <= 2.5
+      ? [
+          { scale: 448, q: 46 },
+          { scale: 384, q: 34 },
+          { scale: 320, q: 24 },
+        ]
+      : [
+          { scale: 384, q: 32 },
+          { scale: 320, q: 22 },
+        ];
+  for (const plan of stage2Plans) {
+    const buf = await encodeAnimatedStickerPass({
+      inputPath,
+      workDir,
+      codec,
+      fps: baseFps,
+      scale: plan.scale,
+      q: plan.q,
+      compressionLevel: 6,
+      isFullSquare: false,
+    });
+    if (buf.byteLength < bestBuf.byteLength) bestBuf = buf;
+    if (buf.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf;
+  }
+
+  // Stage 3: Last resort for ultra-dense full-motion 8–10s clips — gradual FPS reduction
+  const stage3Plans = [
+    { fps: Math.min(baseFps, 20), scale: 360, q: 28 },
+    { fps: Math.min(baseFps, 16), scale: 320, q: 24 },
+    { fps: Math.min(baseFps, 14), scale: 288, q: 18 },
+    { fps: Math.min(baseFps, 12), scale: 256, q: 14 },
+  ];
+  for (const plan of stage3Plans) {
+    const buf = await encodeAnimatedStickerPass({
+      inputPath,
+      workDir,
+      codec,
+      fps: plan.fps,
+      scale: plan.scale,
+      q: plan.q,
+      compressionLevel: 6,
+      isFullSquare: false,
+    });
+    if (buf.byteLength < bestBuf.byteLength) bestBuf = buf;
+    if (buf.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf;
+  }
+
+  return bestBuf;
 }
 
 export async function generateJpegThumbnail(inputPath, workDir, maxDim = 160) {
