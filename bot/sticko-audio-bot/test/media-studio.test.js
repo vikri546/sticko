@@ -1,0 +1,576 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import {
+  extractAnimatedWebpFrames,
+  injectStickerExif,
+  isAnimatedWebp,
+  readStickerExif,
+} from '../lib/webp-exif.js';
+import {
+  cleanupDir,
+  convertImageToStaticWebpBuffer,
+  convertMediaToMp3,
+  convertMediaToVoiceNote,
+  convertToOpusBuffer,
+  convertVideoToAnimatedWebpBuffer,
+  convertWebpToMp4,
+  convertWebpToPng,
+  createStickerMemeWebpBuffer,
+  createTempWorkDir,
+  loadBannerImageForWhatsApp,
+  probeMediaInfo,
+} from '../lib/media.js';
+import { MEDIA_PATH_MAP, proto } from '@whiskeysockets/baileys';
+import {
+  buildQuoteContextInfo,
+  createMediaSender,
+  encryptMediaBufferForWhatsApp,
+  ensureSoundStickerProtoPatch,
+} from '../lib/wa-media.js';
+import {
+  createCommandRouter,
+  DEFAULT_BANNER_WEBP_PATH,
+  extractCommandText,
+  parseBangCommand,
+} from '../commands/index.js';
+import {
+  parseMemeArgs,
+  parseWatermarkArgs,
+  resolveTargetMedia,
+} from '../commands/media-studio.js';
+
+const execFileAsync = promisify(execFile);
+
+async function createSampleImage(workDir) {
+  const imgPath = path.join(workDir, 'sample.png');
+  await execFileAsync('ffmpeg', [
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=0x1e88e5:s=640x480:d=1',
+    '-frames:v',
+    '1',
+    imgPath,
+  ]);
+  return imgPath;
+}
+
+async function createSampleAvVideo(workDir) {
+  const vidPath = path.join(workDir, 'sample.mp4');
+  await execFileAsync('ffmpeg', [
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc=duration=2:size=320x240:rate=12',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=440:duration=2',
+    '-c:v',
+    'libx264',
+    '-pix_fmt',
+    'yuv420p',
+    '-c:a',
+    'aac',
+    '-shortest',
+    vidPath,
+  ]);
+  return vidPath;
+}
+
+test('webp-exif injects, replaces, and reads EXIF on static & animated WebP', async () => {
+  const workDir = await createTempWorkDir();
+  try {
+    const imgPath = await createSampleImage(workDir);
+    const staticWebp = await convertImageToStaticWebpBuffer(imgPath, workDir);
+    assert.equal(isAnimatedWebp(staticWebp), false);
+    assert.ok(staticWebp.byteLength <= 100 * 1024);
+
+    const tagged = injectStickerExif(staticWebp, {
+      packName: 'Paket Uji',
+      authorName: 'Developer Sticko',
+    });
+    const meta1 = readStickerExif(tagged);
+    assert.equal(meta1['sticker-pack-name'], 'Paket Uji');
+    assert.equal(meta1['sticker-pack-publisher'], 'Developer Sticko');
+    assert.equal(isAnimatedWebp(tagged), false);
+
+    // Replace existing EXIF cleanly (!wm behavior)
+    const retagged = injectStickerExif(tagged, {
+      packName: 'Paket Baru',
+      authorName: 'Tim PKRI',
+    });
+    const meta2 = readStickerExif(retagged);
+    assert.equal(meta2['sticker-pack-name'], 'Paket Baru');
+    assert.equal(meta2['sticker-pack-publisher'], 'Tim PKRI');
+
+    // Animated WebP preserves animation flag & frames after EXIF injection
+    const vidPath = await createSampleAvVideo(workDir);
+    const animWebp = await convertVideoToAnimatedWebpBuffer(vidPath, workDir);
+    assert.equal(isAnimatedWebp(animWebp), true);
+    assert.ok(animWebp.byteLength <= 500 * 1024);
+
+    const taggedAnim = injectStickerExif(animWebp, {
+      packName: 'Anim Pack',
+      authorName: 'Sticko',
+    });
+    assert.equal(isAnimatedWebp(taggedAnim), true);
+    assert.equal(readStickerExif(taggedAnim)['sticker-pack-name'], 'Anim Pack');
+
+    const extracted = extractAnimatedWebpFrames(taggedAnim);
+    assert.ok(extracted.frames.length >= 2);
+    assert.equal(extracted.frames[0].webpBuffer.toString('ascii', 0, 4), 'RIFF');
+  } finally {
+    await cleanupDir(workDir);
+  }
+});
+
+test('media studio converters (toimg, tovid, tomp3, tovn, smeme, opus) produce valid files', async () => {
+  const workDir = await createTempWorkDir();
+  try {
+    const imgPath = await createSampleImage(workDir);
+    const vidPath = await createSampleAvVideo(workDir);
+
+    // !s (video) -> animated WebP -> !tovid (MP4) & !toimg (PNG)
+    const animWebp = await convertVideoToAnimatedWebpBuffer(vidPath, workDir);
+    const mp4 = await convertWebpToMp4(animWebp, workDir);
+    assert.ok(mp4.mp4Buffer.byteLength > 1000);
+    assert.ok(mp4.mp4Buffer.subarray(4, 8).toString('ascii') === 'ftyp');
+    assert.ok(mp4.seconds >= 1);
+
+    const png = await convertWebpToPng(animWebp, workDir);
+    assert.deepEqual([...png.pngBuffer.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+
+    // !tovid on static sticker still produces valid MP4
+    const staticWebp = await convertImageToStaticWebpBuffer(imgPath, workDir);
+    const staticMp4 = await convertWebpToMp4(staticWebp, workDir);
+    assert.ok(staticMp4.mp4Buffer.subarray(4, 8).toString('ascii') === 'ftyp');
+
+    // !sa opus audio
+    const opus = await convertToOpusBuffer(vidPath, workDir, 10);
+    assert.equal(opus.opusBuffer.subarray(0, 4).toString('ascii'), 'OggS');
+    assert.ok(opus.actualSeconds >= 1 && opus.actualSeconds <= 10);
+
+    // !tomp3
+    const mp3 = await convertMediaToMp3(vidPath, workDir, 60);
+    assert.ok(mp3.mp3Buffer.byteLength > 1000);
+    assert.ok(mp3.actualSeconds >= 1);
+
+    // !tovn (PTT with waveform)
+    const vn = await convertMediaToVoiceNote(vidPath, workDir, 60);
+    assert.equal(vn.opusBuffer.subarray(0, 4).toString('ascii'), 'OggS');
+    assert.ok(Buffer.isBuffer(vn.waveform));
+    assert.equal(vn.waveform.byteLength, 64);
+    assert.ok(vn.waveform.every((v) => v >= 0 && v <= 100));
+
+    // !smeme (including special characters that would break naive FFmpeg drawtext escaping)
+    const memeWebp = await createStickerMemeWebpBuffer(imgPath, workDir, {
+      topText: "100% KODE: 'AMAN'",
+      bottomText: 'JALAN DI TERMUX & LINUX!',
+    });
+    assert.equal(memeWebp.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(memeWebp.toString('ascii', 8, 12), 'WEBP');
+    assert.ok(memeWebp.byteLength <= 100 * 1024);
+  } finally {
+    await cleanupDir(workDir);
+  }
+});
+
+test('strict ! command parser, argument parsers, and media resolver', () => {
+  assert.equal(parseBangCommand('halo'), null);
+  assert.equal(parseBangCommand('menu'), null);
+  assert.equal(parseBangCommand('!'), null);
+  assert.deepEqual(parseBangCommand('!menu'), { name: 'menu', argsText: '', raw: '!menu' });
+  assert.deepEqual(parseBangCommand('!WM Paket Keren | Author'), {
+    name: 'wm',
+    argsText: 'Paket Keren | Author',
+    raw: '!WM Paket Keren | Author',
+  });
+
+  assert.deepEqual(parseWatermarkArgs(''), {
+    packName: 'Sticko Studio',
+    authorName: 'Sticko Bot',
+  });
+  assert.equal(parseWatermarkArgs('', { requireInput: true }), null);
+  assert.deepEqual(parseWatermarkArgs('Anime|pkri'), {
+    packName: 'Anime',
+    authorName: 'pkri',
+  });
+  assert.deepEqual(parseWatermarkArgs('SoloPack'), {
+    packName: 'SoloPack',
+    authorName: 'Sticko Bot',
+  });
+
+  assert.equal(parseMemeArgs(''), null);
+  assert.deepEqual(parseMemeArgs('Teks Bawah'), { topText: '', bottomText: 'Teks Bawah' });
+  assert.deepEqual(parseMemeArgs('Atas|Bawah'), { topText: 'Atas', bottomText: 'Bawah' });
+  assert.deepEqual(parseMemeArgs('Atas|'), { topText: 'Atas', bottomText: '' });
+
+  // Unwraps ephemeral + quoted media accurately
+  const quotedStickerMsg = {
+    key: { remoteJid: '628123@s.whatsapp.net', id: 'MSG1', fromMe: false },
+    message: {
+      ephemeralMessage: {
+        message: {
+          extendedTextMessage: {
+            text: '!wm Baru|PKRI',
+            contextInfo: {
+              stanzaId: 'QUOTED1',
+              quotedMessage: {
+                stickerMessage: { isAnimated: true, url: 'https://mmg.whatsapp.net/x' },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+  assert.equal(extractCommandText(quotedStickerMsg), '!wm Baru|PKRI');
+  const resolved = resolveTargetMedia(quotedStickerMsg, ['sticker']);
+  assert.ok(resolved);
+  assert.equal(resolved.kind, 'sticker');
+  assert.equal(resolved.isQuoted, true);
+  assert.equal(resolved.targetMsg.key.id, 'QUOTED1');
+});
+
+test('command router enforces ! prefix only and displays !menu cleanly', async () => {
+  const sentTexts = [];
+  const fakeSender = {
+    async sendText(_sock, jid, text) {
+      sentTexts.push({ jid, text });
+    },
+  };
+  const router = createCommandRouter({
+    sender: fakeSender,
+    getBotStatus: () => ({ connected: true, botNumber: '6285165569106' }),
+  });
+
+  const makeMsg = (remoteJid, text, extra = {}) => ({
+    key: { remoteJid, id: `ID_${Math.random()}`, fromMe: false },
+    message: { conversation: text, ...extra },
+  });
+
+  // Plain messages & videos without `!` must be ignored
+  const ignoredPlain = await router.handleMessage({
+    sock: {},
+    msg: makeMsg('628111@s.whatsapp.net', 'halo'),
+    replyJid: '628111@s.whatsapp.net',
+    rawRemoteJid: '628111@s.whatsapp.net',
+  });
+  assert.equal(ignoredPlain, false);
+
+  const ignoredVideo = await router.handleMessage({
+    sock: {},
+    msg: {
+      key: { remoteJid: '628111@s.whatsapp.net', id: 'VID1', fromMe: false },
+      message: { videoMessage: { seconds: 5 } },
+    },
+    replyJid: '628111@s.whatsapp.net',
+    rawRemoteJid: '628111@s.whatsapp.net',
+  });
+  assert.equal(ignoredVideo, false);
+  assert.equal(sentTexts.length, 0);
+
+  // !menu renders all Category 1 studio commands and bot info without emojis
+  const handledMenu = await router.handleMessage({
+    sock: {},
+    msg: makeMsg('628111@s.whatsapp.net', '!menu'),
+    replyJid: '628111@s.whatsapp.net',
+    rawRemoteJid: '628111@s.whatsapp.net',
+  });
+  assert.equal(handledMenu, true);
+  assert.equal(sentTexts.length, 1);
+  for (const token of ['!sa', '!s', '!wm', '!toimg', '!tovid', '!tomp3', '!tovn', '!smeme', '!menu']) {
+    assert.ok(sentTexts[0].text.includes(token), `!menu missing ${token}`);
+  }
+
+  // Trigger !status, !sticko, and usage guides to verify every reply stays emoji-free
+  for (const [idx, cmd] of ['!status', '!sticko', '!sa', '!s', '!wm', '!toimg', '!tovid', '!tomp3', '!tovn', '!smeme'].entries()) {
+    await router.handleMessage({
+      sock: {},
+      msg: makeMsg(`6283${idx}@s.whatsapp.net`, cmd),
+      replyJid: `6283${idx}@s.whatsapp.net`,
+      rawRemoteJid: `6283${idx}@s.whatsapp.net`,
+    });
+  }
+
+  // Unknown !command hints !menu in DM, stays silent in group
+  const beforeGroup = sentTexts.length;
+  await router.handleMessage({
+    sock: {},
+    msg: makeMsg('120363000@g.us', '!tidakada'),
+    replyJid: '120363000@g.us',
+    rawRemoteJid: '120363000@g.us',
+  });
+  assert.equal(sentTexts.length, beforeGroup);
+
+  await router.handleMessage({
+    sock: {},
+    msg: makeMsg('628222@s.whatsapp.net', '!tidakada'),
+    replyJid: '628222@s.whatsapp.net',
+    rawRemoteJid: '628222@s.whatsapp.net',
+  });
+  assert.equal(sentTexts.length, beforeGroup + 1);
+  assert.ok(sentTexts[sentTexts.length - 1].text.includes('!menu'));
+
+  const emojiRegex = /\p{Extended_Pictographic}/u;
+  for (const { text } of sentTexts) {
+    assert.equal(emojiRegex.test(text), false, `Found emoji in bot reply:\n${text}`);
+  }
+});
+
+test('wa-media quote helper & encryption produce valid outputs', async () => {
+  const sampleMsg = {
+    key: { remoteJid: '628111@s.whatsapp.net', id: 'ABC123', fromMe: false },
+    message: { conversation: '!menu' },
+  };
+  const sameJidQuote = buildQuoteContextInfo('628111@s.whatsapp.net', sampleMsg);
+  assert.equal(sameJidQuote.stanzaId, 'ABC123');
+  assert.equal(sameJidQuote.participant, '628111@s.whatsapp.net');
+
+  // Mismatched @lid -> @s.whatsapp.net skips quote cleanly
+  const mismatchQuote = buildQuoteContextInfo('628111@s.whatsapp.net', {
+    ...sampleMsg,
+    key: { remoteJid: '99999@lid', id: 'ABC123', fromMe: false },
+  });
+  assert.equal(mismatchQuote, undefined);
+
+  const enc = await encryptMediaBufferForWhatsApp(Buffer.from('sticko-test-media'), 'sticker');
+  assert.equal(enc.mediaKey.byteLength, 32);
+  assert.equal(enc.fileSha256.byteLength, 32);
+  assert.equal(enc.fileEncSha256.byteLength, 32);
+  assert.ok(enc.fullEncBuffer.byteLength > 17);
+});
+
+test('Sticko 4K 16:9 WebP banner loads, caches, and attaches cleanly to !menu and !sticko', async () => {
+  assert.equal(fs.existsSync(DEFAULT_BANNER_WEBP_PATH), true);
+  const rawWebp = await fs.promises.readFile(DEFAULT_BANNER_WEBP_PATH);
+  assert.equal(rawWebp.toString('ascii', 0, 4), 'RIFF');
+  assert.equal(rawWebp.toString('ascii', 8, 12), 'WEBP');
+
+  const webpInfo = await probeMediaInfo(DEFAULT_BANNER_WEBP_PATH);
+  assert.equal(webpInfo.width, 3840);
+  assert.equal(webpInfo.height, 2160);
+
+  const banner1 = await loadBannerImageForWhatsApp(DEFAULT_BANNER_WEBP_PATH);
+  const banner2 = await loadBannerImageForWhatsApp(DEFAULT_BANNER_WEBP_PATH);
+  assert.ok(banner1);
+  assert.equal(banner1, banner2); // cached in memory
+  assert.equal(banner1.mimetype, 'image/jpeg');
+  assert.equal(banner1.width, 3840);
+  assert.equal(banner1.height, 2160);
+  assert.deepEqual([...banner1.buffer.subarray(0, 2)], [0xff, 0xd8]);
+  assert.deepEqual([...banner1.jpegThumbnail.subarray(0, 2)], [0xff, 0xd8]);
+
+  const sentImages = [];
+  const sentTexts = [];
+  const router = createCommandRouter({
+    sender: {
+      async sendImage(_sock, jid, payload) {
+        sentImages.push({ jid, payload });
+      },
+      async sendText(_sock, jid, text) {
+        sentTexts.push({ jid, text });
+      },
+    },
+    getBotStatus: () => ({ connected: true, botNumber: '6285165569106' }),
+  });
+
+  await router.handleMessage({
+    sock: {},
+    msg: { key: { remoteJid: '628991@s.whatsapp.net', id: 'M1', fromMe: false }, message: { conversation: '!menu' } },
+    replyJid: '628991@s.whatsapp.net',
+    rawRemoteJid: '628991@s.whatsapp.net',
+  });
+  await router.handleMessage({
+    sock: {},
+    msg: { key: { remoteJid: '628992@s.whatsapp.net', id: 'M2', fromMe: false }, message: { conversation: '!sticko' } },
+    replyJid: '628992@s.whatsapp.net',
+    rawRemoteJid: '628992@s.whatsapp.net',
+  });
+
+  assert.equal(sentImages.length, 2);
+  assert.equal(sentTexts.length, 0);
+  for (const { payload } of sentImages) {
+    assert.equal(payload.width, 3840);
+    assert.equal(payload.height, 2160);
+    assert.equal(payload.mimetype, 'image/jpeg');
+    assert.ok(payload.caption.length > 0 && payload.caption.length <= 1024, `Caption exceeded 1024 chars: ${payload.caption.length}`);
+    assert.equal(/\p{Extended_Pictographic}/u.test(payload.caption), false);
+  }
+});
+
+test('end-to-end execution of ALL commands via real MediaSender & Baileys MEDIA_PATH_MAP', async () => {
+  ensureSoundStickerProtoPatch();
+  const workDir = await createTempWorkDir();
+  try {
+    const imgPath = await createSampleImage(workDir);
+    const vidPath = await createSampleAvVideo(workDir);
+    const imgBuf = await fs.promises.readFile(imgPath);
+    const vidBuf = await fs.promises.readFile(vidPath);
+    const animWebpBuf = await convertVideoToAnimatedWebpBuffer(vidPath, workDir);
+    const transPngPath = path.join(workDir, 'trans.png');
+    await execFileAsync('ffmpeg', [
+      '-y', '-f', 'lavfi', '-i', 'color=c=0x00ff00@0.5:s=256x256:d=1,format=rgba', '-frames:v', '1', transPngPath,
+    ]);
+    const transStickerBuf = await convertImageToStaticWebpBuffer(transPngPath, workDir);
+
+    const uploadedRoutes = [];
+    const relayed = [];
+    const sentTexts = [];
+    const cachedSent = new Map();
+
+    const fakeSock = {
+      user: { id: '6285165569106:1@s.whatsapp.net' },
+      async waUploadToServer(filePath, { mediaType }) {
+        // Strictly validate against real Baileys MEDIA_PATH_MAP (catches invalid routes like 'ptt')
+        assert.ok(MEDIA_PATH_MAP[mediaType], `Invalid Baileys upload mediaType: ${mediaType}`);
+        const stat = await fs.promises.stat(filePath);
+        assert.ok(stat.size > 10, `Uploaded encrypted file empty for ${mediaType}`);
+        uploadedRoutes.push(mediaType);
+        return {
+          mediaUrl: `https://mmg.whatsapp.net${MEDIA_PATH_MAP[mediaType]}/mock`,
+          directPath: `${MEDIA_PATH_MAP[mediaType]}/mock`,
+        };
+      },
+      async relayMessage(jid, payload, { messageId }) {
+        // Verify full WAProto serialization succeeds without error
+        const encoded = proto.Message.encode(payload).finish();
+        assert.ok(encoded.byteLength > 10);
+        const decoded = proto.Message.decode(encoded);
+        relayed.push({ jid, messageId, payload, decoded, encoded });
+      },
+      async sendMessage(jid, content, opts) {
+        sentTexts.push({ jid, text: content.text, opts });
+        return { key: { remoteJid: jid, id: opts.messageId }, message: { conversation: content.text } };
+      },
+    };
+
+    const mediaMap = new Map([
+      ['VID_ID', vidBuf],
+      ['IMG_ID', imgBuf],
+      ['ANIM_STK_ID', animWebpBuf],
+      ['TRANS_STK_ID', transStickerBuf],
+    ]);
+
+    const sender = createMediaSender({
+      rememberSentMessage: (jid, id, m) => cachedSent.set(`${jid}:${id}`, m),
+    });
+
+    const router = createCommandRouter({
+      sender,
+      getBotStatus: () => ({ connected: true, botNumber: '6285165569106' }),
+      downloadMedia: async (targetMsg) => {
+        const buf = mediaMap.get(targetMsg.key.id);
+        assert.ok(buf, `Missing mock media for key ${targetMsg.key.id}`);
+        return buf;
+      },
+    });
+
+    const runCmd = (userId, id, message) =>
+      router.handleMessage({
+        sock: fakeSock,
+        msg: { key: { remoteJid: `${userId}@s.whatsapp.net`, id, fromMe: false }, message },
+        replyJid: `${userId}@s.whatsapp.net`,
+        rawRemoteJid: `${userId}@s.whatsapp.net`,
+      });
+
+    // 1. !menu & !sticko (4K banner imageMessage)
+    await runCmd('62801', 'M1', { conversation: '!menu' });
+    await runCmd('62801', 'M2', { conversation: '!sticko' });
+    // 2. !status & !ping (text)
+    await runCmd('62801', 'M3', { conversation: '!status' });
+    await runCmd('62801', 'M4', { conversation: '!ping' });
+    assert.equal(sentTexts.length, 2);
+
+    // 3. !sa (video -> sound sticker with embedded field 26 AudioMessage)
+    await runCmd('62802', 'VID_ID', { videoMessage: { caption: '!sa PaketAudio|PKRI', seconds: 2 } });
+    // 4. !s on photo & !s on video
+    await runCmd('62803', 'IMG_ID', { imageMessage: { caption: '!s Foto|PKRI' } });
+    await runCmd('62804', 'VID_ID', { videoMessage: { caption: '!s Anim|PKRI', seconds: 2 } });
+    // 5. !wm on quoted animated sticker
+    await runCmd('62805', 'WM1', {
+      extendedTextMessage: {
+        text: '!wm Baru|Sticko',
+        contextInfo: { stanzaId: 'ANIM_STK_ID', quotedMessage: { stickerMessage: { isAnimated: true } } },
+      },
+    });
+    // 6. !toimg on quoted transparent sticker
+    await runCmd('62806', 'TI1', {
+      extendedTextMessage: {
+        text: '!toimg',
+        contextInfo: { stanzaId: 'TRANS_STK_ID', quotedMessage: { stickerMessage: { isAnimated: false } } },
+      },
+    });
+    // 7. !tovid & !togif on quoted animated sticker
+    await runCmd('62807', 'TV1', {
+      extendedTextMessage: {
+        text: '!tovid',
+        contextInfo: { stanzaId: 'ANIM_STK_ID', quotedMessage: { stickerMessage: { isAnimated: true } } },
+      },
+    });
+    await runCmd('62808', 'TG1', {
+      extendedTextMessage: {
+        text: '!togif',
+        contextInfo: { stanzaId: 'ANIM_STK_ID', quotedMessage: { stickerMessage: { isAnimated: true } } },
+      },
+    });
+    // 8. !tomp3 & !tovn on quoted video (proves PTT uploads via 'audio' route, NOT broken 'ptt'!)
+    await runCmd('62809', 'MP1', {
+      extendedTextMessage: {
+        text: '!tomp3',
+        contextInfo: { stanzaId: 'VID_ID', quotedMessage: { videoMessage: { seconds: 2 } } },
+      },
+    });
+    await runCmd('62810', 'VN1', {
+      extendedTextMessage: {
+        text: '!tovn',
+        contextInfo: { stanzaId: 'VID_ID', quotedMessage: { videoMessage: { seconds: 2 } } },
+      },
+    });
+    // 9. !smeme on photo
+    await runCmd('62811', 'IMG_ID', { imageMessage: { caption: '!smeme ATAS|BAWAH' } });
+
+    // Verify zero error texts were sent during all 14 command runs
+    assert.equal(sentTexts.length, 2, `Unexpected error replies: ${JSON.stringify(sentTexts.slice(2))}`);
+    assert.equal(relayed.length, 12);
+    assert.ok(!uploadedRoutes.includes('ptt'), 'Must never pass "ptt" to waUploadToServer');
+
+    // Verify specific relayed payloads
+    const vnMsg = relayed.find((r) => r.jid === '62810@s.whatsapp.net');
+    assert.equal(vnMsg.decoded.audioMessage.ptt, true);
+    assert.equal(vnMsg.decoded.audioMessage.mimetype, 'audio/ogg; codecs=opus');
+    assert.equal(vnMsg.decoded.audioMessage.waveform.length, 64);
+
+    const mp3Msg = relayed.find((r) => r.jid === '62809@s.whatsapp.net');
+    assert.equal(mp3Msg.decoded.audioMessage.ptt, false);
+    assert.equal(mp3Msg.decoded.audioMessage.mimetype, 'audio/mpeg');
+
+    const gifMsg = relayed.find((r) => r.jid === '62808@s.whatsapp.net');
+    assert.equal(gifMsg.decoded.videoMessage.gifPlayback, true);
+
+    const toImgMsg = relayed.find((r) => r.jid === '62806@s.whatsapp.net');
+    assert.equal(toImgMsg.decoded.imageMessage.mimetype, 'image/png');
+    assert.ok(toImgMsg.decoded.imageMessage.jpegThumbnail.length > 50);
+
+    // Verify cached messages exist for every relayed & text message (E2EE retry readiness)
+    assert.ok(cachedSent.size >= 14);
+
+    // 10. Verify burst throttle notifies politely after >6 commands in 10s (and never drops 2 sequential commands!)
+    const burstUser = '62899';
+    for (let i = 0; i < 7; i++) {
+      await runCmd(burstUser, `B${i}`, { conversation: '!ping' });
+    }
+    const burstReplies = sentTexts.filter((t) => t.jid === `${burstUser}@s.whatsapp.net`);
+    assert.equal(burstReplies.length, 7); // 6 normal + 1 polite throttle notice
+    assert.ok(burstReplies[6].text.includes('Terlalu banyak perintah'));
+  } finally {
+    await cleanupDir(workDir);
+  }
+});

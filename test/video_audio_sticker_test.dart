@@ -693,6 +693,122 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'PackDetailScreen shows no-sound GIF info modal with Batalkan/Lanjutkan when tapping Tambahkan ke WhatsApp on Video Audio pack',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(430, 932);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        int addStickerPackCalls = 0;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (MethodCall call) async {
+          switch (call.method) {
+            case 'getStickersDirectory':
+              return tempDir.path;
+            case 'checkWhatsAppInstalled':
+              return {'whatsapp': true, 'whatsapp_business': false};
+            case 'isStickerPackAdded':
+              return false;
+            case 'checkInternetConnection':
+              return true;
+            case 'addStickerPack':
+              addStickerPackCalls++;
+              return {'status': 'success', 'message': 'OK'};
+            case 'stopStickerAudio':
+              return true;
+            case 'extractVideoStickerWithAudio':
+              final args = call.arguments as Map<dynamic, dynamic>;
+              final outDir = args['outputDirPath'] as String;
+              final audioOut = File(
+                '$outDir/extracted_${DateTime.now().microsecondsSinceEpoch}.m4a',
+              );
+              audioOut.parent.createSync(recursive: true);
+              audioOut.writeAsBytesSync([0x00, 0x00, 0x00, 0x1C, 0x66, 0x74, 0x79, 0x70]);
+              return {
+                'ok': true,
+                'hasAudio': true,
+                'frames': buildDummyVideoFrames(4),
+                'frameDurationMs': 120,
+                'totalDurationMs': 2400,
+                'originalDurationMs': 2400,
+                'audioFilePath': audioOut.path,
+                'audioExtension': 'm4a',
+              };
+            default:
+              return null;
+          }
+        });
+
+        final manager = StickerPackManager();
+        late final String packId;
+        await tester.runAsync(() async {
+          final pack = await manager.createPack(
+            name: 'Koleksi Audio Modal',
+            publisher: 'pkri',
+            videoAudioStickerPack: true,
+          );
+          packId = pack.identifier;
+          for (int i = 0; i < 3; i++) {
+            final processed =
+                await StickerImageProcessor.processVideoToStickerWithAudio(
+              videoPath: '${tempDir.path}/clip_$i.mp4',
+              tempOutputDirPath: tempDir.path,
+            );
+            await manager.addStickerToPack(
+              packIdentifier: packId,
+              imageBytes: processed.webpBytes,
+              emojis: const ['🔊'],
+              sourceAudioFilePath: processed.tempAudioFilePath,
+              durationMs: processed.durationMs,
+            );
+          }
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(home: PackDetailScreen(packIdentifier: packId)),
+        );
+        await tester.pump();
+
+        // 1. Tap Tambahkan ke WhatsApp -> opens modal without exporting yet
+        final addWaBtn = find.byKey(const Key('add_to_whatsapp_button'));
+        expect(addWaBtn, findsOneWidget);
+        await tester.tap(addWaBtn);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('video_audio_no_sound_export_dialog')),
+          findsOneWidget,
+        );
+        expect(find.text('Stiker Tanpa Suara'), findsOneWidget);
+        expect(find.textContaining('tanpa suara'), findsOneWidget);
+        expect(addStickerPackCalls, equals(0));
+
+        // 2. Tap Batalkan -> closes modal and does NOT call addStickerPack
+        await tester.tap(
+          find.byKey(const Key('video_audio_no_sound_cancel_button')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('video_audio_no_sound_export_dialog')),
+          findsNothing,
+        );
+        expect(addStickerPackCalls, equals(0));
+
+        // 3. Tap Tambahkan ke WhatsApp again -> tap Lanjutkan -> proceeds to export
+        await tester.tap(addWaBtn);
+        await tester.pumpAndSettle();
+        await tester.runAsync(() async {
+          await tester.tap(
+            find.byKey(const Key('video_audio_no_sound_continue_button')),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        });
+        await tester.pumpAndSettle();
+        expect(addStickerPackCalls, equals(1));
+      },
+    );
   });
 }
 

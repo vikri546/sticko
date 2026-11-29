@@ -44,9 +44,9 @@ void main() {
     }
   });
 
-  group('DeveloperStickerPacks (template-1 -> Stiker-Kucing-1)', () {
+  group('DeveloperStickerPacks (template-1 & template-2)', () {
     test(
-      'Seeds all 30 real images from lib/images/template-1 into valid WhatsApp pack Stiker-Kucing-1 by pkri',
+      'Seeds all 30 real images from template-1 (Stiker-Kucing-1) and template-2 (Stiker-Anime-1) by pkri',
       () async {
         final manager = StickerPackManager();
         await manager.initialize(
@@ -55,32 +55,45 @@ void main() {
           seedDeveloperPacks: true,
         );
 
-        expect(manager.packs.length, equals(1));
-        final devPack = manager.getPack('dev_stiker_kucing_1');
-        expect(devPack, isNotNull);
-        expect(devPack!.name, equals('Stiker-Kucing-1'));
-        expect(devPack.publisher, equals('pkri'));
-        expect(devPack.isDeveloperPack, isTrue);
-        expect(devPack.animatedStickerPack, isFalse);
-        expect(devPack.stickers.length, equals(30));
-        expect(devPack.canAddToWhatsApp, isTrue);
+        expect(manager.packs.length, equals(2));
 
-        // Must pass official WhatsAppStickerValidator (512x512 WebP <= 100 KB, tray 96x96 <= 50 KB)
-        final validation = await WhatsAppStickerValidator.validatePack(
-          devPack,
-          stickersDirectoryPath: tempDir.path,
-        );
-        expect(validation.isValid, isTrue, reason: validation.errorMessage);
-        expect(validation.errors, isEmpty);
+        final catPack = manager.getPack('dev_stiker_kucing_1');
+        expect(catPack, isNotNull);
+        expect(catPack!.name, equals('Stiker-Kucing-1'));
+        expect(catPack.publisher, equals('pkri'));
+        expect(catPack.isDeveloperPack, isTrue);
+        expect(catPack.animatedStickerPack, isFalse);
+        expect(catPack.stickers.length, equals(30));
+        expect(catPack.canAddToWhatsApp, isTrue);
 
-        // Re-initializing must not duplicate or overwrite existing developer pack
+        final animePack = manager.getPack('dev_stiker_anime_1');
+        expect(animePack, isNotNull);
+        expect(animePack!.name, equals('Stiker-Anime-1'));
+        expect(animePack.publisher, equals('pkri'));
+        expect(animePack.isDeveloperPack, isTrue);
+        expect(animePack.animatedStickerPack, isFalse);
+        expect(animePack.stickers.length, equals(30));
+        expect(animePack.canAddToWhatsApp, isTrue);
+
+        // Both must pass official WhatsAppStickerValidator (512x512 WebP <= 100 KB, tray 96x96 <= 50 KB)
+        for (final pack in [catPack, animePack]) {
+          final validation = await WhatsAppStickerValidator.validatePack(
+            pack,
+            stickersDirectoryPath: tempDir.path,
+          );
+          expect(validation.isValid, isTrue, reason: validation.errorMessage);
+          expect(validation.errors, isEmpty);
+        }
+
+        // Re-initializing must not duplicate or overwrite existing developer packs
         await manager.initialize(
           customStickersDir: tempDir.path,
           force: true,
           seedDeveloperPacks: true,
         );
-        expect(manager.packs.length, equals(1));
+        expect(manager.packs.length, equals(2));
         expect(manager.getPack('dev_stiker_kucing_1')!.stickers.length, equals(30));
+        expect(manager.getPack('dev_stiker_anime_1')!.stickers.length, equals(30));
       },
     );
 
@@ -193,7 +206,7 @@ void main() {
         tester.view.devicePixelRatio = 1.0;
         addTearDown(() => tester.view.resetPhysicalSize());
 
-        // Seed a lightweight developer pack using first 3 real template-1 assets for fast widget test
+        // Seed lightweight developer packs using first 3 real template-1 & template-2 assets
         final manager = StickerPackManager();
         await tester.runAsync(() async {
           await manager.initialize(
@@ -213,18 +226,31 @@ void main() {
                   'lib/images/template-1/FB_IMG_1704456208378.jpg',
                 ],
               ),
+              DeveloperStickerPackTemplate(
+                identifier: 'dev_stiker_anime_1',
+                name: 'Stiker-Anime-1',
+                publisher: 'pkri',
+                assetFolder: 'lib/images/template-2',
+                defaultEmojis: ['✨'],
+                assetFiles: [
+                  'lib/images/template-2/88dc1bd63324aaf5383b778f18cddd94.jpg',
+                  'lib/images/template-2/FB_IMG_1715593448552.jpg',
+                  'lib/images/template-2/FB_IMG_1717160938956.jpg',
+                ],
+              ),
             ],
           );
         });
 
-        // 1. Verify Explore screen displays Stiker-Kucing-1 with author pkri and Bawaan badge
+        // 1. Verify Explore screen displays both Stiker-Kucing-1 and Stiker-Anime-1 with author pkri and Bawaan badge
         await tester.pumpWidget(const MaterialApp(home: HomeScreen()));
         await tester.pump();
 
         expect(find.text('Stiker-Kucing-1'), findsOneWidget);
-        expect(find.text('3/30 Stiker • Oleh pkri'), findsOneWidget);
-        expect(find.text('Bawaan'), findsOneWidget);
-        expect(find.text('Siap Ditambahkan'), findsOneWidget);
+        expect(find.text('Stiker-Anime-1'), findsOneWidget);
+        expect(find.text('3/30 Stiker • Oleh pkri'), findsNWidgets(2));
+        expect(find.text('Bawaan'), findsNWidgets(2));
+        expect(find.text('Siap Ditambahkan'), findsNWidgets(2));
 
         // 2. Open PackDetailScreen for developer pack: NO delete pack or delete sticker buttons
         await tester.pumpWidget(

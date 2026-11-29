@@ -1,0 +1,745 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  downloadMediaMessage,
+  extractMessageContent,
+} from '@whiskeysockets/baileys';
+import {
+  cleanupDir,
+  convertImageToStaticWebpBuffer,
+  convertMediaToMp3,
+  convertMediaToVoiceNote,
+  convertToOpusBuffer,
+  convertVideoToAnimatedWebpBuffer,
+  convertWebpToMp4,
+  convertWebpToPng,
+  createStickerMemeWebpBuffer,
+  createTempWorkDir,
+  probeMediaInfo,
+} from '../lib/media.js';
+import {
+  DEFAULT_AUTHOR_NAME,
+  DEFAULT_PACK_NAME,
+  injectStickerExif,
+  isAnimatedWebp,
+} from '../lib/webp-exif.js';
+
+const MAX_INCOMING_MEDIA_BYTES = 25 * 1024 * 1024; // 25 MB safety limit for Termux
+
+function formatUsageGuide(title, intro, examples) {
+  return [
+    `*FORMAT PERINTAH — ${title}*`,
+    '',
+    intro,
+    ...examples.map((ex) => `- ${ex}`),
+    '',
+    `> Ketik \`!menu\` untuk melihat seluruh perintah.`,
+  ].join('\n');
+}
+
+function formatNotice(heading, detail) {
+  return `*${heading}*\n${detail}`;
+}
+
+function classifyMediaContent(content) {
+  if (!content || typeof content !== 'object') return null;
+  if (content.imageMessage) {
+    return { kind: 'image', info: content.imageMessage, ext: 'jpg' };
+  }
+  if (content.videoMessage) {
+    return { kind: 'video', info: content.videoMessage, ext: 'mp4' };
+  }
+  if (content.ptvMessage) {
+    return { kind: 'video', info: content.ptvMessage, ext: 'mp4' };
+  }
+  if (content.stickerMessage) {
+    return { kind: 'sticker', info: content.stickerMessage, ext: 'webp' };
+  }
+  if (content.audioMessage) {
+    return { kind: 'audio', info: content.audioMessage, ext: 'ogg' };
+  }
+  if (content.documentMessage) {
+    const mime = String(content.documentMessage.mimetype || '').toLowerCase();
+    const fileName = String(content.documentMessage.fileName || '').toLowerCase();
+    const extMatch = fileName.match(/\.([a-z0-9]{2,5})$/);
+    const fileExt = extMatch ? extMatch[1] : '';
+
+    if (mime.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp', 'bmp'].includes(fileExt)) {
+      return {
+        kind: 'image',
+        info: content.documentMessage,
+        ext: fileExt || (mime.includes('webp') ? 'webp' : 'png'),
+      };
+    }
+    if (mime.startsWith('video/') || ['mp4', 'mov', 'mkv', 'webm', 'gif'].includes(fileExt)) {
+      return { kind: 'video', info: content.documentMessage, ext: fileExt || 'mp4' };
+    }
+    if (mime.startsWith('audio/') || ['mp3', 'm4a', 'ogg', 'opus', 'wav', 'aac'].includes(fileExt)) {
+      return {
+        kind: 'audio',
+        info: content.documentMessage,
+        ext: fileExt || (mime.includes('mpeg') ? 'mp3' : 'ogg'),
+      };
+    }
+  }
+  return null;
+}
+
+export function resolveTargetMedia(msg, allowedKinds, botUserId = '') {
+  const allowed = new Set(allowedKinds);
+  const directContent = extractMessageContent(msg?.message);
+  const direct = classifyMediaContent(directContent);
+  if (direct && allowed.has(direct.kind)) {
+    return {
+      ...direct,
+      targetMsg: { key: msg.key, message: directContent },
+      isQuoted: false,
+    };
+  }
+
+  const contextInfo =
+    directContent?.extendedTextMessage?.contextInfo ||
+    directContent?.imageMessage?.contextInfo ||
+    directContent?.videoMessage?.contextInfo ||
+    directContent?.documentMessage?.contextInfo ||
+    null;
+
+  const quotedContent = contextInfo?.quotedMessage
+    ? extractMessageContent(contextInfo.quotedMessage)
+    : null;
+  const quoted = classifyMediaContent(quotedContent);
+  if (quoted && allowed.has(quoted.kind)) {
+    const botBase = String(botUserId || '').split(':')[0].split('@')[0];
+    const partBase = String(contextInfo?.participant || '').split(':')[0].split('@')[0];
+    return {
+      ...quoted,
+      targetMsg: {
+        key: {
+          remoteJid: msg.key.remoteJid,
+          fromMe: Boolean(botBase && partBase && botBase === partBase),
+          id: contextInfo?.stanzaId || msg.key.id,
+          participant: contextInfo?.participant,
+        },
+        message: quotedContent,
+      },
+      isQuoted: true,
+    };
+  }
+
+  return null;
+}
+
+export function parseWatermarkArgs(rawArgs, { requireInput = false } = {}) {
+  const trimmed = String(rawArgs || '').trim();
+  if (!trimmed) {
+    if (requireInput) return null;
+    return { packName: DEFAULT_PACK_NAME, authorName: DEFAULT_AUTHOR_NAME };
+  }
+  if (trimmed.includes('|')) {
+    const [rawPack, ...rest] = trimmed.split('|');
+    const packName = rawPack.trim() || DEFAULT_PACK_NAME;
+    const authorName = rest.join('|').trim();
+    return { packName, authorName };
+  }
+  return { packName: trimmed, authorName: DEFAULT_AUTHOR_NAME };
+}
+
+export function parseMemeArgs(rawArgs) {
+  const trimmed = String(rawArgs || '').trim();
+  if (!trimmed) return null;
+  if (trimmed.includes('|')) {
+    const [top, ...rest] = trimmed.split('|');
+    const topText = top.trim();
+    const bottomText = rest.join('|').trim();
+    if (!topText && !bottomText) return null;
+    return { topText, bottomText };
+  }
+  return { topText: '', bottomText: trimmed };
+}
+
+async function downloadCheckedMedia(sock, target, logger, downloadFn = downloadMediaMessage) {
+  const declaredBytes = Number(target.info?.fileLength || 0);
+  if (declaredBytes > MAX_INCOMING_MEDIA_BYTES) {
+    throw new Error('Ukuran media terlalu besar (maksimal 25 MB).');
+  }
+  const buffer = await downloadFn(
+    target.targetMsg,
+    'buffer',
+    {},
+    { logger, reuploadRequest: sock.updateMediaMessage },
+  );
+  if (!Buffer.isBuffer(buffer) || buffer.byteLength === 0) {
+    throw new Error('Gagal mengunduh media dari WhatsApp.');
+  }
+  if (buffer.byteLength > MAX_INCOMING_MEDIA_BYTES) {
+    throw new Error('Ukuran media melebihi batas maksimal 25 MB.');
+  }
+  return buffer;
+}
+
+const CATEGORY = 'Stiker & Media Studio';
+
+export const mediaStudioCommands = [
+  {
+    name: 'sa',
+    aliases: ['stikeraudio', 'audio'],
+    category: CATEGORY,
+    usage: '`!sa [Paket|Author]`',
+    description: 'Video (maks 10 dtk) ke stiker audio bersuara',
+    mediaJob: true,
+    async execute({ sock, msg, replyJid, argsText, sender, logger, downloadMedia }) {
+      const target = resolveTargetMedia(msg, ['video'], sock.user?.id);
+      if (!target) {
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatUsageGuide(
+            'STIKER AUDIO',
+            'Kirim atau balas video bersuara (maksimal 10 detik) dengan perintah:',
+            ['`!sa`', '`!sa NamaPaket|Author`'],
+          ),
+          { quoted: msg },
+        );
+        return;
+      }
+
+      const declaredSeconds = Number(target.info?.seconds || 0);
+      if (declaredSeconds > 11) {
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatNotice(
+            'PERHATIAN',
+            `Durasi video (${declaredSeconds} detik) melebihi batas maksimal 10 detik untuk stiker audio.`,
+          ),
+          { quoted: msg },
+        );
+        return;
+      }
+
+      const wm = parseWatermarkArgs(argsText);
+      let workDir = null;
+      try {
+        workDir = await createTempWorkDir();
+        const videoBuffer = await downloadCheckedMedia(sock, target, logger, downloadMedia);
+        const inputPath = path.join(workDir, 'sa_input.mp4');
+        await fs.promises.writeFile(inputPath, videoBuffer);
+
+        const info = await probeMediaInfo(inputPath);
+        if (info.duration > 11.2) {
+          await sender.sendText(
+            sock,
+            replyJid,
+            formatNotice(
+              'PERHATIAN',
+              `Durasi video (${Math.ceil(info.duration)} detik) melebihi batas maksimal 10 detik.`,
+            ),
+            { quoted: msg },
+          );
+          return;
+        }
+        if (info.hasVideo && !info.hasAudio) {
+          await sender.sendText(
+            sock,
+            replyJid,
+            formatNotice(
+              'PERHATIAN',
+              'Video tidak memiliki suara. Gunakan `!s` untuk membuat stiker animasi tanpa suara.',
+            ),
+            { quoted: msg },
+          );
+          return;
+        }
+
+        const maxSaSec = declaredSeconds > 0 ? Math.min(declaredSeconds, 10) : 10;
+        const [rawWebp, { opusBuffer, actualSeconds }] = await Promise.all([
+          convertVideoToAnimatedWebpBuffer(inputPath, workDir),
+          convertToOpusBuffer(inputPath, workDir, maxSaSec),
+        ]);
+        const webpBuffer = injectStickerExif(rawWebp, wm);
+
+        await sender.sendSoundSticker(sock, replyJid, {
+          webpBuffer,
+          opusBuffer,
+          durationSeconds: actualSeconds,
+          quoted: msg,
+        });
+        console.log(`[!sa] Stiker audio terkirim -> ${replyJid.split('@')[0]}`);
+      } catch (err) {
+        console.error('[Cmd:sa]', err?.message || err);
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatNotice(
+            'GAGAL MEMPROSES',
+            'Video tidak dapat diubah menjadi stiker audio. Pastikan durasi maksimal 10 detik dan memiliki suara.',
+          ),
+          { quoted: msg },
+        );
+      } finally {
+        await cleanupDir(workDir);
+      }
+    },
+  },
+  {
+    name: 's',
+    aliases: ['stiker', 'sticker'],
+    category: CATEGORY,
+    usage: '`!s [Paket|Author]`',
+    description: 'Foto, GIF, atau video (maks 10 dtk) ke stiker WA',
+    mediaJob: true,
+    async execute({ sock, msg, replyJid, argsText, sender, logger, downloadMedia }) {
+      const target = resolveTargetMedia(msg, ['image', 'video'], sock.user?.id);
+      if (!target) {
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatUsageGuide(
+            'STIKER',
+            'Kirim atau balas foto, GIF, atau video (maksimal 10 detik) dengan perintah:',
+            ['`!s`', '`!s NamaPaket|Author`'],
+          ),
+          { quoted: msg },
+        );
+        return;
+      }
+
+      if (target.kind === 'video') {
+        const declaredSeconds = Number(target.info?.seconds || 0);
+        if (declaredSeconds > 11) {
+          await sender.sendText(
+            sock,
+            replyJid,
+            formatNotice(
+              'PERHATIAN',
+              `Durasi video (${declaredSeconds} detik) terlalu panjang. Maksimal 10 detik untuk stiker animasi.`,
+            ),
+            { quoted: msg },
+          );
+          return;
+        }
+      }
+
+      const wm = parseWatermarkArgs(argsText);
+      let workDir = null;
+      try {
+        workDir = await createTempWorkDir();
+        const mediaBuffer = await downloadCheckedMedia(sock, target, logger, downloadMedia);
+        const inputPath = path.join(workDir, `sticker_in.${target.ext}`);
+        await fs.promises.writeFile(inputPath, mediaBuffer);
+
+        let rawWebp;
+        if (target.kind === 'video') {
+          const info = await probeMediaInfo(inputPath);
+          if (info.duration > 11.2) {
+            await sender.sendText(
+              sock,
+              replyJid,
+              formatNotice(
+                'PERHATIAN',
+                `Durasi video (${Math.ceil(info.duration)} detik) melebihi batas maksimal 10 detik.`,
+              ),
+              { quoted: msg },
+            );
+            return;
+          }
+          rawWebp = await convertVideoToAnimatedWebpBuffer(inputPath, workDir);
+        } else {
+          rawWebp = await convertImageToStaticWebpBuffer(inputPath, workDir);
+        }
+
+        const taggedWebp = injectStickerExif(rawWebp, wm);
+        await sender.sendSticker(sock, replyJid, taggedWebp, {
+          isAnimated: target.kind === 'video',
+          quoted: msg,
+        });
+        console.log(`[!s] Stiker ${target.kind === 'video' ? 'animasi' : 'statis'} terkirim -> ${replyJid.split('@')[0]}`);
+      } catch (err) {
+        console.error('[Cmd:s]', err?.message || err);
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatNotice(
+            'GAGAL MEMPROSES',
+            'Media tidak dapat diubah menjadi stiker. Pastikan format valid dan ukuran maksimal 25 MB.',
+          ),
+          { quoted: msg },
+        );
+      } finally {
+        await cleanupDir(workDir);
+      }
+    },
+  },
+  {
+    name: 'wm',
+    aliases: ['take', 'steal'],
+    category: CATEGORY,
+    usage: '`!wm Paket|Author`',
+    description: 'Ubah nama paket & author pada stiker',
+    mediaJob: true,
+    async execute({ sock, msg, replyJid, argsText, sender, logger, downloadMedia }) {
+      const target = resolveTargetMedia(msg, ['sticker'], sock.user?.id);
+      const wm = parseWatermarkArgs(argsText, { requireInput: true });
+      if (!target || !wm) {
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatUsageGuide(
+            'WATERMARK STIKER',
+            'Balas (reply) sebuah stiker lalu ketik perintah:',
+            ['`!wm NamaPaket|NamaAuthor`', 'Contoh: `!wm Koleksi Utama|Sticko`'],
+          ),
+          { quoted: msg },
+        );
+        return;
+      }
+
+      try {
+        const stickerBuffer = await downloadCheckedMedia(sock, target, logger, downloadMedia);
+        const updatedWebp = injectStickerExif(stickerBuffer, wm);
+        const animated = Boolean(target.info?.isAnimated) || isAnimatedWebp(updatedWebp);
+
+        await sender.sendSticker(sock, replyJid, updatedWebp, {
+          isAnimated: animated,
+          quoted: msg,
+        });
+        console.log(`[!wm] Watermark diubah (${wm.packName} | ${wm.authorName}) -> ${replyJid.split('@')[0]}`);
+      } catch (err) {
+        console.error('[Cmd:wm]', err?.message || err);
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatNotice(
+            'GAGAL MEMPROSES',
+            'Watermark stiker tidak dapat diubah. Pastikan pesan yang dibalas adalah stiker WebP yang valid.',
+          ),
+          { quoted: msg },
+        );
+      }
+    },
+  },
+  {
+    name: 'toimg',
+    aliases: ['toimage'],
+    category: CATEGORY,
+    usage: '`!toimg`',
+    description: 'Ubah stiker menjadi gambar PNG',
+    mediaJob: true,
+    async execute({ sock, msg, replyJid, sender, logger, downloadMedia }) {
+      const target = resolveTargetMedia(msg, ['sticker'], sock.user?.id);
+      if (!target) {
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatUsageGuide(
+            'STIKER KE GAMBAR',
+            'Balas (reply) sebuah stiker lalu ketik:',
+            ['`!toimg` — konversi ke gambar PNG', '`!tovid` — konversi stiker animasi ke video MP4'],
+          ),
+          { quoted: msg },
+        );
+        return;
+      }
+
+      let workDir = null;
+      try {
+        workDir = await createTempWorkDir();
+        const stickerBuffer = await downloadCheckedMedia(sock, target, logger, downloadMedia);
+        const { pngBuffer, width, height, jpegThumbnail } = await convertWebpToPng(
+          stickerBuffer,
+          workDir,
+        );
+        await sender.sendImage(sock, replyJid, {
+          buffer: pngBuffer,
+          mimetype: 'image/png',
+          width,
+          height,
+          jpegThumbnail,
+          caption: 'Konversi selesai (PNG).',
+          quoted: msg,
+        });
+        console.log(`[!toimg] Stiker -> PNG terkirim -> ${replyJid.split('@')[0]}`);
+      } catch (err) {
+        console.error('[Cmd:toimg]', err?.message || err);
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatNotice(
+            'GAGAL MEMPROSES',
+            'Stiker tidak dapat diubah menjadi gambar. Untuk stiker gerak, gunakan `!tovid`.',
+          ),
+          { quoted: msg },
+        );
+      } finally {
+        await cleanupDir(workDir);
+      }
+    },
+  },
+  {
+    name: 'tovid',
+    aliases: ['tovideo', 'tomp4', 'togif'],
+    category: CATEGORY,
+    usage: '`!tovid` / `!togif`',
+    description: 'Ubah stiker menjadi video MP4 atau GIF',
+    mediaJob: true,
+    async execute({ sock, msg, replyJid, commandName, sender, logger, downloadMedia }) {
+      const target = resolveTargetMedia(msg, ['sticker'], sock.user?.id);
+      if (!target) {
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatUsageGuide(
+            'STIKER KE VIDEO',
+            'Balas (reply) sebuah stiker lalu ketik:',
+            ['`!tovid` — kirim sebagai video MP4', '`!togif` — kirim sebagai GIF berulang'],
+          ),
+          { quoted: msg },
+        );
+        return;
+      }
+
+      const asGif = commandName === 'togif';
+      let workDir = null;
+      try {
+        workDir = await createTempWorkDir();
+        const stickerBuffer = await downloadCheckedMedia(sock, target, logger, downloadMedia);
+        const { mp4Buffer, seconds, width, height, jpegThumbnail } = await convertWebpToMp4(
+          stickerBuffer,
+          workDir,
+        );
+        await sender.sendVideo(sock, replyJid, {
+          buffer: mp4Buffer,
+          mimetype: 'video/mp4',
+          seconds,
+          width,
+          height,
+          jpegThumbnail,
+          gifPlayback: asGif,
+          caption: asGif ? 'Konversi selesai (GIF).' : 'Konversi selesai (MP4).',
+          quoted: msg,
+        });
+        console.log(`[!${commandName}] Stiker -> MP4 terkirim -> ${replyJid.split('@')[0]}`);
+      } catch (err) {
+        console.error(`[Cmd:${commandName}]`, err?.message || err);
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatNotice(
+            'GAGAL MEMPROSES',
+            'Stiker tidak dapat diubah menjadi video. Pastikan stiker valid dan layanan FFmpeg aktif.',
+          ),
+          { quoted: msg },
+        );
+      } finally {
+        await cleanupDir(workDir);
+      }
+    },
+  },
+  {
+    name: 'tomp3',
+    aliases: ['toaudio'],
+    category: CATEGORY,
+    usage: '`!tomp3`',
+    description: 'Ekstrak video atau voice note ke audio MP3',
+    mediaJob: true,
+    async execute({ sock, msg, replyJid, sender, logger, downloadMedia }) {
+      const target = resolveTargetMedia(msg, ['video', 'audio'], sock.user?.id);
+      if (!target) {
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatUsageGuide(
+            'EKSTRAK AUDIO MP3',
+            'Kirim atau balas video / voice note lalu ketik:',
+            ['`!tomp3`'],
+          ),
+          { quoted: msg },
+        );
+        return;
+      }
+
+      let workDir = null;
+      try {
+        workDir = await createTempWorkDir();
+        const mediaBuffer = await downloadCheckedMedia(sock, target, logger, downloadMedia);
+        const inputPath = path.join(workDir, `mp3_in.${target.ext}`);
+        await fs.promises.writeFile(inputPath, mediaBuffer);
+
+        const info = await probeMediaInfo(inputPath);
+        if (info.hasVideo && !info.hasAudio) {
+          await sender.sendText(
+            sock,
+            replyJid,
+            formatNotice('PERHATIAN', 'Video tersebut tidak memiliki trek audio untuk diekstrak ke MP3.'),
+            { quoted: msg },
+          );
+          return;
+        }
+
+        const { mp3Buffer, actualSeconds } = await convertMediaToMp3(inputPath, workDir, 600);
+        await sender.sendAudio(sock, replyJid, {
+          buffer: mp3Buffer,
+          mimetype: 'audio/mpeg',
+          seconds: actualSeconds,
+          ptt: false,
+          quoted: msg,
+        });
+        console.log(`[!tomp3] Audio MP3 (${actualSeconds}s) terkirim -> ${replyJid.split('@')[0]}`);
+      } catch (err) {
+        console.error('[Cmd:tomp3]', err?.message || err);
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatNotice(
+            'GAGAL MEMPROSES',
+            'Audio MP3 gagal diekstrak. Pastikan media memiliki suara dan ukuran maksimal 25 MB.',
+          ),
+          { quoted: msg },
+        );
+      } finally {
+        await cleanupDir(workDir);
+      }
+    },
+  },
+  {
+    name: 'tovn',
+    aliases: ['toptt'],
+    category: CATEGORY,
+    usage: '`!tovn`',
+    description: 'Ubah video atau audio menjadi voice note (PTT)',
+    mediaJob: true,
+    async execute({ sock, msg, replyJid, sender, logger, downloadMedia }) {
+      const target = resolveTargetMedia(msg, ['video', 'audio'], sock.user?.id);
+      if (!target) {
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatUsageGuide(
+            'VOICE NOTE (PTT)',
+            'Kirim atau balas video / file audio lalu ketik:',
+            ['`!tovn`'],
+          ),
+          { quoted: msg },
+        );
+        return;
+      }
+
+      let workDir = null;
+      try {
+        workDir = await createTempWorkDir();
+        const mediaBuffer = await downloadCheckedMedia(sock, target, logger, downloadMedia);
+        const inputPath = path.join(workDir, `vn_in.${target.ext}`);
+        await fs.promises.writeFile(inputPath, mediaBuffer);
+
+        const info = await probeMediaInfo(inputPath);
+        if (info.hasVideo && !info.hasAudio) {
+          await sender.sendText(
+            sock,
+            replyJid,
+            formatNotice('PERHATIAN', 'Video tersebut tidak memiliki suara untuk dijadikan voice note.'),
+            { quoted: msg },
+          );
+          return;
+        }
+
+        const { opusBuffer, actualSeconds, waveform } = await convertMediaToVoiceNote(
+          inputPath,
+          workDir,
+          300,
+        );
+        await sender.sendAudio(sock, replyJid, {
+          buffer: opusBuffer,
+          mimetype: 'audio/ogg; codecs=opus',
+          seconds: actualSeconds,
+          ptt: true,
+          waveform,
+          quoted: msg,
+        });
+        console.log(`[!tovn] Voice Note (${actualSeconds}s) terkirim -> ${replyJid.split('@')[0]}`);
+      } catch (err) {
+        console.error('[Cmd:tovn]', err?.message || err);
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatNotice(
+            'GAGAL MEMPROSES',
+            'Media gagal diubah menjadi voice note. Pastikan media memiliki suara dan ukuran maksimal 25 MB.',
+          ),
+          { quoted: msg },
+        );
+      } finally {
+        await cleanupDir(workDir);
+      }
+    },
+  },
+  {
+    name: 'smeme',
+    aliases: ['stickermeme'],
+    category: CATEGORY,
+    usage: '`!smeme Atas|Bawah`',
+    description: 'Buat stiker meme dengan teks atas & bawah',
+    mediaJob: true,
+    async execute({ sock, msg, replyJid, argsText, sender, logger, downloadMedia }) {
+      const target = resolveTargetMedia(msg, ['image', 'sticker'], sock.user?.id);
+      const memeText = parseMemeArgs(argsText);
+      if (!target || !memeText) {
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatUsageGuide(
+            'STIKER MEME',
+            'Kirim atau balas foto/stiker dengan format:',
+            [
+              '`!smeme Teks Atas|Teks Bawah`',
+              '`!smeme Teks Bawah Saja`',
+              'Contoh: `!smeme KETIKA CODING|LANGSUNG JALAN`',
+            ],
+          ),
+          { quoted: msg },
+        );
+        return;
+      }
+
+      let workDir = null;
+      try {
+        workDir = await createTempWorkDir();
+        const mediaBuffer = await downloadCheckedMedia(sock, target, logger, downloadMedia);
+        let inputPath;
+
+        if (target.kind === 'sticker') {
+          const { pngBuffer } = await convertWebpToPng(mediaBuffer, workDir);
+          inputPath = path.join(workDir, 'smeme_from_sticker.png');
+          await fs.promises.writeFile(inputPath, pngBuffer);
+        } else {
+          inputPath = path.join(workDir, `smeme_in.${target.ext}`);
+          await fs.promises.writeFile(inputPath, mediaBuffer);
+        }
+
+        const rawWebp = await createStickerMemeWebpBuffer(inputPath, workDir, memeText);
+        const taggedWebp = injectStickerExif(rawWebp, {
+          packName: DEFAULT_PACK_NAME,
+          authorName: DEFAULT_AUTHOR_NAME,
+        });
+
+        await sender.sendSticker(sock, replyJid, taggedWebp, {
+          isAnimated: false,
+          quoted: msg,
+        });
+        console.log(`[!smeme] Stiker meme terkirim -> ${replyJid.split('@')[0]}`);
+      } catch (err) {
+        console.error('[Cmd:smeme]', err?.message || err);
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatNotice(
+            'GAGAL MEMPROSES',
+            'Stiker meme gagal dibuat. Pastikan foto valid dan FFmpeg mendukung filter teks (libfreetype).',
+          ),
+          { quoted: msg },
+        );
+      } finally {
+        await cleanupDir(workDir);
+      }
+    },
+  },
+];

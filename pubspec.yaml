@@ -73,6 +73,7 @@ flutter:
     - lib/images/homescreen.png
     - lib/images/accountscreen.png
     - lib/images/template-1/
+    - lib/images/template-2/
     - assets/config/
 
 flutter_launcher_icons:

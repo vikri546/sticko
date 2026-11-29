@@ -67,6 +67,14 @@ class DeveloperStickerPacks {
       animatedStickerPack: false,
       defaultEmojis: ['🐱'],
     ),
+    DeveloperStickerPackTemplate(
+      identifier: 'dev_stiker_anime_1',
+      name: 'Stiker-Anime-1',
+      publisher: 'pkri',
+      assetFolder: 'lib/images/template-2',
+      animatedStickerPack: false,
+      defaultEmojis: ['✨'],
+    ),
   ];
 
   /// Cek apakah [identifier] termasuk ID paket bawaan developer.

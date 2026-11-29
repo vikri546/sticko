@@ -1,28 +1,32 @@
 import http from 'node:http';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import pino from 'pino';
 import makeWASocket, {
   DisconnectReason,
-  downloadMediaMessage,
   fetchLatestBaileysVersion,
-  generateMessageIDV2,
-  getMediaKeys,
   jidDecode,
   jidNormalizedUser,
   makeCacheableSignalKeyStore,
   proto,
   useMultiFileAuthState,
 } from '@whiskeysockets/baileys';
+import {
+  cleanupDir,
+  convertToOpusBuffer,
+  createTempWorkDir,
+} from './lib/media.js';
+import {
+  createMediaSender,
+  ensureSoundStickerProtoPatch,
+} from './lib/wa-media.js';
+import { createCommandRouter } from './commands/index.js';
 
 // Suppress noisy internal Signal Protocol ratchet rotation dumps from `libsignal`
 // (which write directly to global console.info/warn, bypassing pino's silent logger).
-// Real errors (Bad MAC, Failed to decrypt, Session error, etc.) remain visible.
+// Real errors remain visible; set DEBUG_SIGNAL=1 to inspect raw libsignal output.
 if (process.env.DEBUG_SIGNAL !== '1') {
   const LIBSIGNAL_NOISE_PATTERNS = [
     'Closing session:',
@@ -57,8 +61,7 @@ if (process.env.DEBUG_SIGNAL !== '1') {
   };
 
   // libsignal dumps full stack traces via console.error on every "Bad MAC" decrypt failure.
-  // Baileys already recovers via retry receipts, and the bot auto-heals the session below,
-  // so these dumps are hidden (a one-line notice is printed by healBrokenSession instead).
+  // Baileys already recovers via retry receipts, and healBrokenSession prints a one-line notice.
   const origError = console.error.bind(console);
   console.error = (...args) => {
     const first = args[0];
@@ -73,57 +76,15 @@ if (process.env.DEBUG_SIGNAL !== '1') {
   };
 }
 
-const execFileAsync = promisify(execFile);
+ensureSoundStickerProtoPatch();
 
 const PORT = Number(process.env.PORT || 3100);
 const API_KEY = (process.env.STICKO_BOT_API_KEY || '').trim();
 const AUTH_DIR = process.env.STICKO_AUTH_DIR || path.resolve('./auth_session');
 const MAX_BODY_BYTES = 25 * 1024 * 1024; // 25 MB batch limit
+const BOT_STARTED_AT = Date.now();
 
-const SOUND_AUDIO_SYM = Symbol.for('sticko.soundStickerAudioMessage');
-const USE_ENVELOPE_SYM = Symbol.for('sticko.useAudioStickerEnvelope');
-
-// Patch WAProto once so StickerMessage encodes embedded AudioMessage at field 26
-// (wire tag = (26 << 3) | 2 = 210) and optional FutureProofMessage audioStickerMessage = 134 (tag = 1074).
-let protoPatched = false;
-function ensureSoundStickerProtoPatch() {
-  if (protoPatched) return;
-  protoPatched = true;
-
-  const origStickerEncode = proto.Message.StickerMessage.encode.bind(
-    proto.Message.StickerMessage,
-  );
-  proto.Message.StickerMessage.encode = function patchedStickerEncode(message, writer) {
-    const attachedAudio = message?.[SOUND_AUDIO_SYM];
-    if (attachedAudio && 'audioMessage' in message) {
-      delete message.audioMessage;
-    }
-    const w = origStickerEncode(message, writer);
-    if (attachedAudio) {
-      proto.Message.AudioMessage.encode(attachedAudio, w.uint32(210).fork()).ldelim();
-    }
-    return w;
-  };
-
-  const origMessageEncode = proto.Message.encode.bind(proto.Message);
-  proto.Message.encode = function patchedMessageEncode(message, writer) {
-    if ((message?.[USE_ENVELOPE_SYM] || message?.stickerMessage?.[USE_ENVELOPE_SYM]) && message.stickerMessage) {
-      const innerMsg = { stickerMessage: message.stickerMessage };
-      const rest = { ...message };
-      delete rest.stickerMessage;
-      const w = origMessageEncode(rest, writer);
-      const envWriter = w.uint32(1074).fork();
-      origMessageEncode(innerMsg, envWriter.uint32(10).fork()).ldelim();
-      envWriter.ldelim();
-      return w;
-    }
-    return origMessageEncode(message, writer);
-  };
-}
-
-ensureSoundStickerProtoPatch();
-
-// Lightweight TTL CacheStore compatible with Baileys `msgRetryCounterCache` (zero extra deps)
+// Lightweight TTL CacheStore compatible with Baileys `msgRetryCounterCache` & `cachedGroupMetadata`
 function createMemoryCacheStore(ttlMs = 10 * 60 * 1000, maxEntries = 500) {
   const map = new Map();
   return {
@@ -155,6 +116,7 @@ function createMemoryCacheStore(ttlMs = 10 * 60 * 1000, maxEntries = 500) {
 // Keep retry counters & recently sent messages outside socket lifecycle so Baileys can cleanly
 // fulfill E2EE retry receipts ("Waiting for this message" fix) across session rotations & reconnects.
 const msgRetryCounterCache = createMemoryCacheStore(15 * 60 * 1000, 1000);
+const groupMetadataCache = createMemoryCacheStore(5 * 60 * 1000, 200);
 const sentMessageStore = new Map();
 const sentMessageById = new Map();
 const lidToPnMap = new Map();
@@ -169,13 +131,29 @@ function sleep(ms) {
 
 // Baileys 6.7.24 bug workaround (`messages-send.js:412`):
 // `authState.creds?.me?.lid.split(':')[0]` expects `me.lid` to contain `:device` (e.g. `236271033172081:1@lid`).
-// Without `:device`, `.split(':')[0]` keeps `@lid` and `jidEncode(..., 'lid')` produces corrupt `...@lid@lid`!
 function formatMeLidWithDevice(rawLid, meId) {
   if (!rawLid || typeof rawLid !== 'string') return null;
   const lidUser = rawLid.split('@')[0]?.split(':')[0]?.trim();
   if (!lidUser) return null;
   const myDevice = (meId && jidDecode(meId)?.device) || 1;
   return `${lidUser}:${myDevice}@lid`;
+}
+
+function normalizePhoneDigits(rawPhone) {
+  let digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('08')) {
+    digits = '62' + digits.slice(1);
+  } else if (digits.startsWith('8')) {
+    digits = '62' + digits;
+  }
+  if (digits.length < 8 || digits.length > 16) return '';
+  return digits;
+}
+
+function normalizePhoneToJid(rawPhone) {
+  const digits = normalizePhoneDigits(rawPhone);
+  return digits ? `${digits}@s.whatsapp.net` : null;
 }
 
 function normalizeToPnJid(raw) {
@@ -240,8 +218,6 @@ function getStoredMessage(key) {
   const normJid = key.remoteJid ? jidNormalizedUser(key.remoteJid) : '';
   const found = sentMessageStore.get(`${normJid}:${key.id}`) || sentMessageById.get(key.id);
 
-  // If the recipient requested a retry from an @lid address, mark @lid as their active session
-  // and purge any stale paired @s.whatsapp.net session so subsequent sends don't keep failing Attempt #0.
   if (normJid.endsWith('@lid')) {
     const pairedPn = lidToPnMap.get(normJid);
     if (pairedPn) {
@@ -257,19 +233,6 @@ function getStoredMessage(key) {
   return found;
 }
 
-async function sendTrackedText(sock, jid, text) {
-  const msgId = typeof generateMessageIDV2 === 'function'
-    ? generateMessageIDV2(sock.user?.id)
-    : `TXT${Date.now()}${Math.floor(Math.random() * 10000)}`;
-  // Pre-register message BEFORE transmission so immediate E2EE retry receipts never miss cache
-  rememberSentMessage(jid, msgId, { conversation: text });
-  const sent = await sock.sendMessage(jid, { text }, { messageId: msgId });
-  if (sent?.key?.id && sent.message) {
-    rememberSentMessage(sent.key.remoteJid || jid, sent.key.id, sent.message);
-  }
-  return sent;
-}
-
 const logger = pino({ level: process.env.LOG_LEVEL || 'silent' });
 let activeSocket = null;
 let isWaConnected = false;
@@ -278,6 +241,17 @@ let reconnectTimer = null;
 let connectedBotNumber = null;
 let cachedPairingPhone = normalizePhoneDigits(process.env.PAIRING_PHONE || '');
 let pairingRequestedForCurrentSocket = false;
+
+const mediaSender = createMediaSender({ rememberSentMessage });
+const commandRouter = createCommandRouter({
+  sender: mediaSender,
+  logger,
+  startedAt: BOT_STARTED_AT,
+  getBotStatus: () => ({
+    connected: isWaConnected,
+    botNumber: connectedBotNumber,
+  }),
+});
 
 // Lightweight per-number rate guard (prevents accidental spam loops on centralized bot)
 const recentSendTimestamps = new Map();
@@ -290,23 +264,6 @@ function checkRateLimit(jid) {
   history.push(now);
   recentSendTimestamps.set(jid, history);
   return true;
-}
-
-function normalizePhoneDigits(rawPhone) {
-  let digits = String(rawPhone || '').replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.startsWith('08')) {
-    digits = '62' + digits.slice(1);
-  } else if (digits.startsWith('8')) {
-    digits = '62' + digits;
-  }
-  if (digits.length < 8 || digits.length > 16) return '';
-  return digits;
-}
-
-function normalizePhoneToJid(rawPhone) {
-  const digits = normalizePhoneDigits(rawPhone);
-  return digits ? `${digits}@s.whatsapp.net` : null;
 }
 
 function askQuestion(query) {
@@ -344,292 +301,7 @@ async function resolvePairingPhoneInteractive() {
   return cachedPairingPhone;
 }
 
-async function createTempWorkDir() {
-  return fs.promises.mkdtemp(path.join(os.tmpdir(), 'sticko-bot-'));
-}
-
-async function cleanupDir(dirPath) {
-  if (!dirPath) return;
-  try {
-    await fs.promises.rm(dirPath, { recursive: true, force: true });
-  } catch (_) {}
-}
-
-async function probeAudioDurationSeconds(filePath, fallbackSeconds = 5) {
-  try {
-    const { stdout } = await execFileAsync('ffprobe', [
-      '-v',
-      'error',
-      '-show_entries',
-      'format=duration',
-      '-of',
-      'default=noprint_wrappers=1:nokey=1',
-      filePath,
-    ]);
-    const parsed = parseFloat(String(stdout || '').trim());
-    if (Number.isFinite(parsed) && parsed > 0) {
-      return Math.min(Math.max(Math.ceil(parsed), 1), 10);
-    }
-  } catch (_) {}
-  return Math.min(Math.max(Math.ceil(fallbackSeconds), 1), 10);
-}
-
-async function convertToOpusBuffer(inputPath, workDir, maxSeconds = 10) {
-  const outPath = path.join(workDir, `sound_${Date.now()}_${Math.floor(Math.random() * 10000)}.ogg`);
-  const clampedMax = String(Math.min(Math.max(maxSeconds, 1), 10));
-  await execFileAsync('ffmpeg', [
-    '-y',
-    '-i',
-    inputPath,
-    '-vn',
-    '-map',
-    '0:a:0',
-    '-map_metadata',
-    '-1',
-    '-t',
-    clampedMax,
-    '-af',
-    'aresample=async=1:first_pts=0',
-    '-c:a',
-    'libopus',
-    '-ac',
-    '1',
-    '-ar',
-    '48000',
-    '-b:a',
-    '32k',
-    '-vbr',
-    'on',
-    '-page_duration',
-    '20000',
-    '-avoid_negative_ts',
-    'make_zero',
-    '-f',
-    'ogg',
-    outPath,
-  ]);
-  const buf = await fs.promises.readFile(outPath);
-  // Verify valid OggS container header ('OggS' = 0x4F 0x67 0x67 0x53) & non-empty payload
-  if (
-    buf.byteLength < 120 ||
-    buf[0] !== 0x4f ||
-    buf[1] !== 0x67 ||
-    buf[2] !== 0x67 ||
-    buf[3] !== 0x53
-  ) {
-    throw new Error('Hasil konversi audio Ogg Opus kosong atau tidak valid.');
-  }
-  const actualSeconds = await probeAudioDurationSeconds(outPath, maxSeconds);
-  return { opusBuffer: buf, actualSeconds };
-}
-
-async function convertVideoToAnimatedWebpBuffer(inputPath, workDir) {
-  const tiers = [
-    { fps: 12, scale: 480, q: 55 },
-    { fps: 10, scale: 400, q: 40 },
-    { fps: 8, scale: 320, q: 28 },
-  ];
-
-  for (const tier of tiers) {
-    const outPath = path.join(workDir, `sticker_${tier.fps}_${Date.now()}.webp`);
-    const vf = `fps=${tier.fps},scale=${tier.scale}:${tier.scale}:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`;
-    await execFileAsync('ffmpeg', [
-      '-y',
-      '-i',
-      inputPath,
-      '-an',
-      '-t',
-      '10',
-      '-vf',
-      vf,
-      '-vcodec',
-      'libwebp',
-      '-lossless',
-      '0',
-      '-compression_level',
-      '4',
-      '-q:v',
-      String(tier.q),
-      '-loop',
-      '0',
-      '-preset',
-      'default',
-      outPath,
-    ]);
-    const buf = await fs.promises.readFile(outPath);
-    if (buf.byteLength <= 500 * 1024) {
-      return buf;
-    }
-  }
-
-  const fallbackPath = path.join(workDir, `sticker_fallback_${Date.now()}.webp`);
-  await execFileAsync('ffmpeg', [
-    '-y',
-    '-i',
-    inputPath,
-    '-an',
-    '-t',
-    '10',
-    '-vf',
-    'fps=6,scale=256:256:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000',
-    '-vcodec',
-    'libwebp',
-    '-lossless',
-    '0',
-    '-q:v',
-    '20',
-    '-loop',
-    '0',
-    fallbackPath,
-  ]);
-  return fs.promises.readFile(fallbackPath);
-}
-
-// In-memory AES-256-CBC + 10-byte HMAC-SHA256 encryption & atomic file write BEFORE upload.
-// Fixes a critical bug in Baileys 6.7.x `encryptedStream` (`messages-media.js:346-347`) where
-// `encFileWriteStream.end()` is NOT awaited before `createReadStream(encFilePath)` uploads to
-// `mmg.whatsapp.net` — causing truncated audio uploads on Android Termux flash storage and
-// triggering WhatsApp's "Tidak bisa memutar suara stiker" HMAC/decryption failure!
-async function encryptMediaBufferForWhatsApp(plainBuffer, mediaType) {
-  const mediaKey = crypto.randomBytes(32);
-  const { cipherKey, iv, macKey } = await getMediaKeys(mediaKey, mediaType);
-
-  const aes = crypto.createCipheriv('aes-256-cbc', cipherKey, iv);
-  const encBody = Buffer.concat([aes.update(plainBuffer), aes.final()]);
-
-  const mac = crypto
-    .createHmac('sha256', macKey)
-    .update(iv)
-    .update(encBody)
-    .digest()
-    .subarray(0, 10);
-
-  const fullEncBuffer = Buffer.concat([encBody, mac]);
-  const fileSha256 = crypto.createHash('sha256').update(plainBuffer).digest();
-  const fileEncSha256 = crypto.createHash('sha256').update(fullEncBuffer).digest();
-
-  return {
-    mediaKey,
-    fullEncBuffer,
-    fileSha256,
-    fileEncSha256,
-    fileLength: plainBuffer.byteLength,
-  };
-}
-
-async function uploadEncryptedMediaAtomic(sock, plainBuffer, mediaType) {
-  const encrypted = await encryptMediaBufferForWhatsApp(plainBuffer, mediaType);
-  const workDir = await createTempWorkDir();
-  const encFilePath = path.join(workDir, `${mediaType}_${Date.now()}.enc`);
-
-  try {
-    // Write atomically & fsync so Termux flash storage guarantees 100% of bytes (including 10B MAC)
-    const fh = await fs.promises.open(encFilePath, 'w');
-    try {
-      await fh.writeFile(encrypted.fullEncBuffer);
-      await fh.sync();
-    } finally {
-      await fh.close();
-    }
-
-    const stat = await fs.promises.stat(encFilePath);
-    if (stat.size !== encrypted.fullEncBuffer.byteLength) {
-      throw new Error(
-        `Ukuran file enkripsi ${mediaType} tidak utuh (${stat.size}/${encrypted.fullEncBuffer.byteLength}).`,
-      );
-    }
-
-    const fileEncSha256B64 = encrypted.fileEncSha256.toString('base64');
-    const uploaded = await sock.waUploadToServer(encFilePath, {
-      mediaType,
-      fileEncSha256B64,
-      timeoutMs: 45_000,
-    });
-
-    const directPath = uploaded?.directPath || uploaded?.direct_path || '';
-    const mediaUrl =
-      uploaded?.mediaUrl ||
-      uploaded?.url ||
-      (directPath ? `https://mmg.whatsapp.net${directPath}` : '');
-
-    if (!directPath && !mediaUrl) {
-      throw new Error(`Upload media ${mediaType} ke server WhatsApp tidak mengembalikan URL.`);
-    }
-
-    return {
-      url: mediaUrl,
-      directPath,
-      mediaKey: encrypted.mediaKey,
-      fileEncSha256: encrypted.fileEncSha256,
-      fileSha256: encrypted.fileSha256,
-      fileLength: encrypted.fileLength,
-      mediaKeyTimestamp: Math.floor(Date.now() / 1000),
-    };
-  } finally {
-    await cleanupDir(workDir);
-  }
-}
-
-async function sendSoundStickerMessage(sock, jid, {
-  webpBuffer,
-  opusBuffer,
-  durationSeconds = 5,
-  useEnvelope = false,
-}) {
-  // Upload sequentially so `refreshMediaConn` & Termux disk/network streams never race
-  const stickerUpload = await uploadEncryptedMediaAtomic(sock, webpBuffer, 'sticker');
-  const audioUpload = await uploadEncryptedMediaAtomic(sock, opusBuffer, 'audio');
-
-  const safeSeconds = Math.min(Math.max(Math.ceil(durationSeconds), 1), 10);
-
-  const stickerProto = proto.Message.StickerMessage.fromObject({
-    ...stickerUpload,
-    mimetype: 'image/webp',
-    isAnimated: true,
-    width: 512,
-    height: 512,
-  });
-
-  const audioProto = proto.Message.AudioMessage.fromObject({
-    ...audioUpload,
-    mimetype: 'audio/ogg; codecs=opus',
-    ptt: false,
-    seconds: safeSeconds,
-  });
-
-  Object.defineProperty(stickerProto, SOUND_AUDIO_SYM, {
-    value: audioProto,
-    enumerable: false,
-  });
-
-  const messagePayload = { stickerMessage: stickerProto };
-  if (useEnvelope) {
-    Object.defineProperty(stickerProto, USE_ENVELOPE_SYM, {
-      value: true,
-      enumerable: false,
-    });
-    Object.defineProperty(messagePayload, USE_ENVELOPE_SYM, {
-      value: true,
-      enumerable: false,
-    });
-  }
-
-  const msgId = typeof generateMessageIDV2 === 'function'
-    ? generateMessageIDV2(sock.user?.id)
-    : `STK${Date.now()}${Math.floor(Math.random() * 10000)}`;
-
-  console.log(
-    `🎵 Media stiker audio terunggah utuh (webp=${webpBuffer.byteLength}B, opus=${opusBuffer.byteLength}B, durasi=${safeSeconds}s)`,
-  );
-
-  // Cache payload BEFORE relaying so Baileys `getMessage` can resend on E2EE retry receipt
-  rememberSentMessage(jid, msgId, messagePayload);
-  await sock.relayMessage(jid, messagePayload, { messageId: msgId });
-}
-
-// Auto-heal "Bad MAC" / "No matching sessions": when a contact's Signal session is out of sync
-// (common after LID<->PN switches or session cleanup), delete ONLY that contact's session files.
-// Baileys' next retry receipt then carries our prekeys, so the sender rebuilds a fresh session (pkmsg).
+// Auto-heal "Bad MAC" / "No matching sessions" for 1-on-1 contacts (never resets groups or bot-self)
 const decryptFailures = new Map();
 const lastHealAt = new Map();
 
@@ -639,7 +311,6 @@ async function healBrokenSession(sock, msg) {
 
   const key = msg.key || {};
   const remoteJid = String(key.remoteJid || '');
-  // Ignore group chats, status broadcasts, and our own peer/self sync messages
   if (!remoteJid || remoteJid === 'status@broadcast' || remoteJid.endsWith('@g.us') || key.fromMe) {
     return;
   }
@@ -647,8 +318,6 @@ async function healBrokenSession(sock, msg) {
   const meUser = sock.authState?.creds?.me?.id?.split(':')[0]?.split('@')[0] || '';
   const meLidUser = sock.authState?.creds?.me?.lid?.split(':')[0]?.split('@')[0] || '';
 
-  // If me.lid wasn't discovered yet and a self-peer LID message arrives (often 4x PDO burst on connect),
-  // skip healing it if it has no senderPn (prevents deleting the bot's own primary phone LID session!).
   if (remoteJid.endsWith('@lid') && !key.senderPn && !lidToPnMap.has(jidNormalizedUser(remoteJid))) {
     return;
   }
@@ -691,7 +360,6 @@ function resolveReplyJid(msg) {
   const remoteJid = key.remoteJid || '';
   const candidates = [key.senderPn, key.remoteJidAlt, key.participantPn];
 
-  // Record any LID -> PN mapping exposed by Baileys 6.7.x/7.x message metadata
   for (const cand of candidates) {
     if (remoteJid.endsWith('@lid')) {
       recordLidMapping(remoteJid, cand);
@@ -703,8 +371,6 @@ function resolveReplyJid(msg) {
 
   if (remoteJid.endsWith('@lid')) {
     const normLid = jidNormalizedUser(remoteJid);
-    // If the bot's own `me.lid` is properly configured (with :device), replying to the exact JID
-    // (`@lid` or `@s.whatsapp.net`) that holds the active session avoids LID<->PN ratchet mismatch.
     for (const cand of candidates) {
       const pnJid = normalizeToPnJid(cand);
       if (pnJid) {
@@ -735,94 +401,19 @@ async function handleIncomingChatMessage(sock, msg) {
   const rawRemoteJid = msg.key.remoteJid;
   if (!rawRemoteJid || rawRemoteJid === 'status@broadcast') return;
 
-  const remoteJid = resolveReplyJid(msg);
-  const isDirectChat =
-    rawRemoteJid.endsWith('@s.whatsapp.net') || rawRemoteJid.endsWith('@lid');
-  const text = (
-    msg.message.conversation ||
-    msg.message.extendedTextMessage?.text ||
-    msg.message.videoMessage?.caption ||
-    ''
-  ).trim();
-  const lower = text.toLowerCase();
-
-  if (lower === '!ping' || lower === '!menu' || lower === '!sticko' || lower === 'halo') {
-    await sendTrackedText(
-      sock,
-      remoteJid,
-      '🔊 *Sticko Audio Sticker Bot Aktif!*\n\n' +
-        'Nomor Anda sudah terhubung dengan bot. Sekarang Anda bisa kembali ke aplikasi *Sticko* dan ketuk *Kirim Stiker Bersuara via Bot WA*, atau kirim video (<= 10s) langsung di chat ini dengan caption *!sa*.',
-    );
-    console.log(`💬 Membalas sapaan (${lower}) -> ${remoteJid} (asal: ${rawRemoteJid})`);
-    return;
-  }
-
-  const quoted = msg.message.extendedTextMessage?.contextInfo?.quotedMessage;
-  const hasCommand =
-    lower.startsWith('!sa') ||
-    lower.startsWith('!stikeraudio') ||
-    lower.startsWith('!audio');
-
-  let targetMediaMsg = null;
-  if (msg.message.videoMessage && (isDirectChat || hasCommand)) {
-    targetMediaMsg = msg;
-  } else if (hasCommand && quoted?.videoMessage) {
-    targetMediaMsg = { key: msg.key, message: quoted };
-  }
-
-  if (!targetMediaMsg) return;
-
-  const videoInfo = targetMediaMsg.message.videoMessage;
-  const seconds = Number(videoInfo?.seconds || 0);
-  if (seconds > 11) {
-    await sendTrackedText(
-      sock,
-      remoteJid,
-      `⚠️ Durasi video (${seconds} detik) melebihi batas maksimal 10 detik.`,
-    );
-    return;
-  }
-
-  let workDir = null;
-  try {
-    workDir = await createTempWorkDir();
-    const videoBuffer = await downloadMediaMessage(
-      targetMediaMsg,
-      'buffer',
-      {},
-      { logger, reuploadRequest: sock.updateMediaMessage },
-    );
-    const inputVideoPath = path.join(workDir, 'chat_input.mp4');
-    await fs.promises.writeFile(inputVideoPath, videoBuffer);
-
-    const [webpBuffer, { opusBuffer, actualSeconds }] = await Promise.all([
-      convertVideoToAnimatedWebpBuffer(inputVideoPath, workDir),
-      convertToOpusBuffer(inputVideoPath, workDir, seconds > 0 ? seconds : 10),
-    ]);
-
-    await sendSoundStickerMessage(sock, remoteJid, {
-      webpBuffer,
-      opusBuffer,
-      durationSeconds: actualSeconds,
-    });
-    console.log(`🔊 Stiker audio dari chat video terkirim ke ${remoteJid.split('@')[0]}`);
-  } catch (err) {
-    console.error('[ChatVideoError]', err);
-    await sendTrackedText(
-      sock,
-      remoteJid,
-      '❌ Gagal memproses video menjadi stiker audio. Pastikan video <= 10 detik dan memiliki suara.',
-    );
-  } finally {
-    await cleanupDir(workDir);
-  }
+  const replyJid = resolveReplyJid(msg);
+  await commandRouter.handleMessage({
+    sock,
+    msg,
+    replyJid,
+    rawRemoteJid,
+  });
 }
 
 async function ensureBotOwnLid(sock, saveCreds) {
   const me = sock?.authState?.creds?.me;
   if (!me?.id) return;
 
-  // If me.lid already exists, ensure it includes `:device` so `messages-send.js:412` never produces `@lid@lid`
   if (me.lid) {
     const fixed = formatMeLidWithDevice(me.lid, me.id);
     if (fixed && fixed !== me.lid) {
@@ -875,8 +466,6 @@ async function startWhatsAppBot() {
   }
 
   try {
-    // Clean up previous socket listeners before creating a new socket so two instances
-    // never race on Signal keys inside auth_session/.
     if (activeSocket) {
       try {
         activeSocket.ev.removeAllListeners();
@@ -893,19 +482,12 @@ async function startWhatsAppBot() {
     }
     const { version } = await fetchLatestBaileysVersion();
 
-    // If not registered yet, ask for the Bot's WhatsApp phone number BEFORE opening socket
-    // so Pairing Code (NO QR!) can be requested cleanly as soon as socket initializes.
     if (!state.creds.registered) {
       await resolvePairingPhoneInteractive();
     }
 
     pairingRequestedForCurrentSocket = false;
 
-    // IMPORTANT:
-    // - `makeCacheableSignalKeyStore` prevents Termux flash I/O races on Signal ratchet keys
-    // - `msgRetryCounterCache` + `getMessage` resolve E2EE retries ("Waiting for this message")
-    // - `syncFullHistory: false` prevents old history floods from resetting active sessions
-    // - `browser: ['Ubuntu', 'Chrome', '20.0.04']` keeps 8-digit Pairing Code reliable
     const sock = makeWASocket({
       version,
       logger,
@@ -919,13 +501,35 @@ async function startWhatsAppBot() {
       syncFullHistory: false,
       shouldSyncHistoryMessage: () => false,
       msgRetryCounterCache,
+      cachedGroupMetadata: async (jid) => groupMetadataCache.get(jid),
       getMessage: async (key) => getStoredMessage(key),
     });
 
     activeSocket = sock;
     sock.ev.on('creds.update', saveCreds);
 
-    // Learn LID -> PN mappings from contact sync events so 1-on-1 replies always target PN
+    // Keep group metadata cache fresh per Baileys README recommendation
+    sock.ev.on('groups.update', async (events) => {
+      for (const ev of events || []) {
+        if (!ev?.id) continue;
+        try {
+          const meta = await sock.groupMetadata(ev.id);
+          groupMetadataCache.set(ev.id, meta);
+        } catch (_) {
+          groupMetadataCache.del(ev.id);
+        }
+      }
+    });
+    sock.ev.on('group-participants.update', async (event) => {
+      if (!event?.id) return;
+      try {
+        const meta = await sock.groupMetadata(event.id);
+        groupMetadataCache.set(event.id, meta);
+      } catch (_) {
+        groupMetadataCache.del(event.id);
+      }
+    });
+
     const ingestContacts = (contacts) => {
       for (const c of contacts || []) {
         if (c?.lid && c?.id) {
@@ -942,7 +546,6 @@ async function startWhatsAppBot() {
     sock.ev.on('connection.update', async (update) => {
       const { connection, lastDisconnect, qr } = update;
 
-      // Pairing Code Mode ONLY (never prints QR; uses `qr` event trigger as readiness signal for requestPairingCode)
       if ((qr || connection === 'connecting') && !sock.authState.creds.registered && !pairingRequestedForCurrentSocket) {
         if (qr && cachedPairingPhone) {
           pairingRequestedForCurrentSocket = true;
@@ -964,7 +567,8 @@ async function startWhatsAppBot() {
       if (connection === 'open') {
         isWaConnected = true;
         connectedBotNumber = sock.user?.id?.split(':')[0]?.split('@')[0] || cachedPairingPhone || null;
-        console.log(`\n✅ Sticko Audio Bot TERHUBUNG ke WhatsApp (Nomor Bot: ${connectedBotNumber || 'aktif'})\n`);
+        console.log(`\n✅ Sticko Bot TERHUBUNG ke WhatsApp (Nomor Bot: ${connectedBotNumber || 'aktif'})`);
+        console.log('📋 Perintah aktif: !menu, !sa, !s, !wm, !toimg, !tovid, !togif, !tomp3, !tovn, !smeme, !status, !sticko\n');
         ensureBotOwnLid(sock, saveCreds).catch(() => {});
       } else if (connection === 'close') {
         isWaConnected = false;
@@ -1055,6 +659,7 @@ const server = http.createServer(async (req, res) => {
       botNumber: connectedBotNumber,
       service: 'sticko-audio-bot',
       authMode: 'pairing-code',
+      studioCommands: commandRouter.getCommandNames().length,
     });
     return;
   }
@@ -1064,10 +669,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const clientKey = (req.headers['x-api-key'] || body.apiKey || '').toString().trim();
       if (API_KEY && clientKey !== API_KEY) {
-        sendJson(res, 401, {
-          ok: false,
-          message: 'API Key bot tidak sesuai.',
-        });
+        sendJson(res, 401, { ok: false, message: 'API Key bot tidak sesuai.' });
         return;
       }
 
@@ -1088,7 +690,6 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      // Resolve canonical WhatsApp JID & LID mapping via onWhatsApp
       let targetJid = rawTargetJid;
       try {
         const [waCheck] = await activeSocket.onWhatsApp(rawTargetJid);
@@ -1133,8 +734,6 @@ const server = http.createServer(async (req, res) => {
         const audioB64 = String(item.audioBase64 || '').trim();
         if (!webpB64 || !audioB64) continue;
 
-        // Pace multi-sticker packs & wait if an E2EE retry handshake is in flight so concurrent
-        // `assertSessions(..., true)` calls never clobber each other's newly created Signal ratchet.
         if (i > 0) {
           const baseDelay = i === 1 ? 1400 : 850;
           await sleep(baseDelay);
@@ -1144,9 +743,8 @@ const server = http.createServer(async (req, res) => {
           }
         }
 
-        // If Sticker #1 triggered an @lid retry from this recipient, switch remaining stickers in batch to their active @lid
         const effectiveTargetJid =
-          (lidPreferredForPn.get(targetJid) && activeSocket?.authState?.creds?.me?.lid)
+          lidPreferredForPn.get(targetJid) && activeSocket?.authState?.creds?.me?.lid
             ? lidPreferredForPn.get(targetJid)
             : targetJid;
 
@@ -1169,7 +767,7 @@ const server = http.createServer(async (req, res) => {
             durationSec,
           );
 
-          await sendSoundStickerMessage(activeSocket, effectiveTargetJid, {
+          await mediaSender.sendSoundSticker(activeSocket, effectiveTargetJid, {
             webpBuffer,
             opusBuffer,
             durationSeconds: actualSeconds,
@@ -1223,9 +821,13 @@ function getLocalLanUrls(port) {
   return urls;
 }
 
+process.on('unhandledRejection', (reason) => {
+  console.error('[UnhandledRejection]', reason?.message || reason);
+});
+
 server.listen(PORT, '0.0.0.0', () => {
   const lanUrls = getLocalLanUrls(PORT);
-  console.log(`\n🚀 Sticko Audio Bot Bridge aktif di port ${PORT} (Mode Login: PAIRING CODE)`);
+  console.log(`\n🚀 Sticko Bot & Audio Bridge aktif di port ${PORT} (Mode Login: PAIRING CODE)`);
   console.log(`   📱 Di HP Termux yang sama : http://127.0.0.1:${PORT}`);
   for (const u of lanUrls) {
     console.log(`   📶 Wi-Fi/Hotspot lokal    : ${u}`);

@@ -100,6 +100,56 @@ class _PackDetailScreenState extends State<PackDetailScreen> {
     );
   }
 
+  Future<void> _handleExportToWhatsAppTap(StickerPack pack) async {
+    if (pack.videoAudioStickerPack) {
+      final proceed = await _confirmVideoAudioExportWithoutSound();
+      if (proceed != true || !mounted) return;
+    }
+    await _exportToWhatsApp(pack);
+  }
+
+  Future<bool?> _confirmVideoAudioExportWithoutSound() {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const Key('video_audio_no_sound_export_dialog'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Row(
+          children: [
+            Icon(Icons.volume_off_rounded, color: Color(0xFFF09A06), size: 26),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Stiker Tanpa Suara',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: const Text(
+          'Menekan "Tambahkan ke WhatsApp" hanya akan memasukkan stiker ini sebagai stiker animasi (GIF) biasa tanpa suara.\n\nUntuk mengirim stiker bersuara ke WhatsApp, gunakan tombol "Kirim Stiker Bersuara via Bot WA".',
+          style: TextStyle(fontSize: 13.5, height: 1.45),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('video_audio_no_sound_cancel_button'),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Batalkan'),
+          ),
+          FilledButton(
+            key: const Key('video_audio_no_sound_continue_button'),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF25D366),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Lanjutkan'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _exportToWhatsApp(StickerPack pack) async {
     setState(() => _isExporting = true);
 
@@ -119,7 +169,7 @@ class _PackDetailScreenState extends State<PackDetailScreen> {
               children: [
                 Icon(Icons.check_circle_rounded, color: Color(0xFF25D366), size: 28),
                 SizedBox(width: 10),
-                Text('Stiker Tersimpan!'),
+                Expanded(child: Text('Stiker Tersimpan!')),
               ],
             ),
             content: Text(
@@ -480,38 +530,46 @@ class _PackDetailScreenState extends State<PackDetailScreen> {
                 ),
               ),
               const SizedBox(width: 6),
-              if (isInstalled)
-                Container(
-                  margin: const EdgeInsets.only(right: 6),
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF25D366),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Text(
-                    'Aktif di WA',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.bold,
+              Flexible(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    if (isInstalled)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF25D366),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'Aktif di WA',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+                      decoration: BoxDecoration(
+                        color: isDark ? Colors.white12 : Colors.black.withAlpha(20),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        pack.videoAudioStickerPack
+                            ? 'Video Audio (≤10s)'
+                            : (pack.animatedStickerPack ? 'Animasi (≤500KB)' : 'Statis (≤100KB)'),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: iconColor,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
-                decoration: BoxDecoration(
-                  color: isDark ? Colors.white12 : Colors.black.withAlpha(20),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  pack.videoAudioStickerPack
-                      ? 'Video Audio (≤10s)'
-                      : (pack.animatedStickerPack ? 'Animasi (≤500KB)' : 'Statis (≤100KB)'),
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    color: iconColor,
-                  ),
+                  ],
                 ),
               ),
             ],
@@ -767,13 +825,16 @@ class _PackDetailScreenState extends State<PackDetailScreen> {
               width: double.infinity,
               height: 52,
               child: ElevatedButton.icon(
+                key: const Key('add_to_whatsapp_button'),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: buttonColor,
                   foregroundColor: Colors.white,
                   elevation: canAdd ? 2 : 0,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
-                onPressed: (!canAdd || _isExporting) ? null : () => _exportToWhatsApp(pack),
+                onPressed: (!canAdd || _isExporting)
+                    ? null
+                    : () => _handleExportToWhatsAppTap(pack),
                 icon: _isExporting
                     ? const SizedBox(
                         width: 20,

@@ -1,11 +1,12 @@
 {
   "name": "sticko-audio-bot",
-  "version": "1.1.0",
-  "description": "Centralized Termux WhatsApp Audio Sticker Bot & HTTP Bridge for Sticko APK (Pairing Code Only)",
+  "version": "1.2.0",
+  "description": "Centralized Termux WhatsApp Sticker & Media Studio Bot + HTTP Bridge for Sticko APK (Pairing Code Only)",
   "type": "module",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
+    "test": "node --test test/*.test.js",
     "clean-sessions": "node -e \"import('node:fs').then(fs => { const dir = './auth_session'; if (!fs.existsSync(dir)) return; let n = 0; for (const f of fs.readdirSync(dir)) { if (f.startsWith('session-') || f.startsWith('sender-key-')) { fs.rmSync(dir + '/' + f, { force: true }); n++; } } console.log('🧹 Berhasil menghapus ' + n + ' file sesi Signal lama (login creds.json tetap aman!).'); })\"",
     "reset-auth": "rm -rf ./auth_session"
   },
