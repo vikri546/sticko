@@ -303,11 +303,20 @@ async function encodeAnimatedStickerPass({
     workDir,
     `sticker_${Math.round(fps)}fps_${scale}_${q}_${Date.now()}_${Math.floor(Math.random() * 1000)}.webp`,
   );
-  // Square 1:1 full-bleed videos at 512px skip alpha padding (`yuv420p`), cutting file size & boosting sharpness
-  const vf =
-    isFullSquare && scale === 512
-      ? `fps=${fps},scale=512:512:flags=lanczos,format=yuv420p`
-      : `fps=${fps},scale=${scale}:${scale}:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`;
+  // Always preserve full 512px display size (never shrink into a small floating box with thick padding).
+  // When `scale < 512`, apply low-pass downsample -> bilinear stretch back to 512 so WebP stays compact.
+  let vf;
+  if (isFullSquare) {
+    vf =
+      scale >= 512
+        ? `fps=${fps},scale=512:512:flags=lanczos,format=yuv420p`
+        : `fps=${fps},scale=${scale}:${scale}:flags=area,scale=512:512:flags=bilinear,format=yuv420p`;
+  } else {
+    vf =
+      scale >= 512
+        ? `fps=${fps},scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`
+        : `fps=${fps},scale=${scale}:${scale}:force_original_aspect_ratio=decrease:flags=area,scale=512:512:force_original_aspect_ratio=decrease:flags=bilinear,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`;
+  }
 
   await runBin('ffmpeg', [
     '-y',
@@ -382,17 +391,17 @@ export async function convertVideoToAnimatedWebpBuffer(inputPath, workDir) {
     if (buf.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf;
   }
 
-  // Stage 2: STILL 100% original FPS — gently reduce inner box before touching FPS
+  // Stage 2: STILL 100% original FPS & full 512px display size — low-pass soften detail before touching FPS
   const stage2Plans =
     overshoot <= 2.5
       ? [
-          { scale: 448, q: 46 },
-          { scale: 384, q: 34 },
-          { scale: 320, q: 24 },
+          { scale: 416, q: 46 },
+          { scale: 352, q: 34 },
+          { scale: 288, q: 24 },
         ]
       : [
-          { scale: 384, q: 32 },
-          { scale: 320, q: 22 },
+          { scale: 352, q: 32 },
+          { scale: 288, q: 22 },
         ];
   for (const plan of stage2Plans) {
     const buf = await encodeAnimatedStickerPass({
@@ -403,18 +412,18 @@ export async function convertVideoToAnimatedWebpBuffer(inputPath, workDir) {
       scale: plan.scale,
       q: plan.q,
       compressionLevel: 6,
-      isFullSquare: false,
+      isFullSquare,
     });
     if (buf.byteLength < bestBuf.byteLength) bestBuf = buf;
     if (buf.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf;
   }
 
-  // Stage 3: Last resort for ultra-dense full-motion 8–10s clips — gradual FPS reduction
+  // Stage 3: Last resort for ultra-dense full-motion 8–10s clips — gradual FPS reduction, still full 512px
   const stage3Plans = [
-    { fps: Math.min(baseFps, 20), scale: 360, q: 28 },
-    { fps: Math.min(baseFps, 16), scale: 320, q: 24 },
-    { fps: Math.min(baseFps, 14), scale: 288, q: 18 },
-    { fps: Math.min(baseFps, 12), scale: 256, q: 14 },
+    { fps: Math.min(baseFps, 20), scale: 352, q: 28 },
+    { fps: Math.min(baseFps, 16), scale: 304, q: 24 },
+    { fps: Math.min(baseFps, 14), scale: 272, q: 18 },
+    { fps: Math.min(baseFps, 12), scale: 240, q: 14 },
   ];
   for (const plan of stage3Plans) {
     const buf = await encodeAnimatedStickerPass({
@@ -425,7 +434,7 @@ export async function convertVideoToAnimatedWebpBuffer(inputPath, workDir) {
       scale: plan.scale,
       q: plan.q,
       compressionLevel: 6,
-      isFullSquare: false,
+      isFullSquare,
     });
     if (buf.byteLength < bestBuf.byteLength) bestBuf = buf;
     if (buf.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf;

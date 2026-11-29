@@ -856,6 +856,10 @@ void main() {
 
         expect(find.byKey(const Key('explore_chatbot_modal')), findsOneWidget);
         expect(find.text('Chatbot WhatsApp Sticko'), findsOneWidget);
+        expect(find.byKey(const Key('chatbot_schedule_info')), findsOneWidget);
+        expect(find.text('Jam Aktif Chatbot'), findsOneWidget);
+        expect(find.textContaining('19:00'), findsOneWidget);
+        expect(find.textContaining('21:00'), findsOneWidget);
         expect(find.text('Tidak'), findsOneWidget);
         expect(find.text('Ya, Lanjutkan'), findsOneWidget);
 
@@ -955,6 +959,85 @@ void main() {
           (sum, f) => sum + f.frameDuration,
         );
         expect(totalDurMs, closeTo(3000, 35));
+      },
+    );
+
+    test(
+      'Penuh crop on high-entropy letterboxed Audio Sticker ALWAYS fills full 512x512 edge-to-edge without shrinking back under 500 KB',
+      () async {
+        // Simulate a heavy 30-frame letterboxed 16:9 audio sticker (with faint alpha noise on margins)
+        // that triggers Step 2/3 compression when stretched to Penuh 512x512!
+        final noisyAnim = img.Image(width: 512, height: 512, numChannels: 4);
+        noisyAnim.loopCount = 0;
+        for (int f = 0; f < 30; f++) {
+          final frame = f == 0
+              ? noisyAnim
+              : noisyAnim.addFrame(img.Image(width: 512, height: 512, numChannels: 4));
+          frame.frameDuration = 40;
+          // Stray faint alpha artifact near corner (alpha=14) that old `a > 8` check wrongly treated as content
+          frame.setPixelRgba(4, 4, 200, 200, 200, 14);
+          // Actual 16:9 letterboxed video content centered in a smaller 360x202 box (simulating older shrunken sticker)
+          for (int y = 155; y < 357; y++) {
+            for (int x = 76; x < 436; x++) {
+              final r = ((x * 5 + f * 37) ^ (y * 3)) & 0xFF;
+              final g = ((y * 7 + f * 23) ^ (x * 2)) & 0xFF;
+              final b = ((x + y * 5 + f * 53)) & 0xFF;
+              frame.setPixelRgba(x, y, r, g, b, 255);
+            }
+          }
+        }
+        final sourceWebp = Uint8List.fromList(
+          img.encodeWebP(noisyAnim, singleFrame: false, lossless: false, quality: 55, method: 2),
+        );
+
+        // 1. Verify computeContentScaleMetrics ignores alpha=14 noise and computes real fillScale (~512/202 = 2.53)
+        final metrics = StickerImageProcessor.computeContentScaleMetrics(sourceWebp);
+        expect(metrics.fitScale, greaterThan(1.35));
+        expect(metrics.fillScale, greaterThan(2.4));
+
+        // 2. Apply Penuh mode with tight maxBytes (120 KB) to FORCE low-pass compression tiers
+        final penuhBytes = await StickerImageProcessor.transformAnimatedStickerWebp(
+          webpBytes: sourceWebp,
+          userScale: 1.0,
+          panX: 0.0,
+          panY: 0.0,
+          canvasSize: 240.0,
+          modeBaseScale: metrics.fillScale,
+          circleMask: false,
+          maxBytes: 120 * 1024,
+        );
+
+        expect(StickerImageProcessor.isAnimatedWebp(penuhBytes), isTrue);
+        expect(penuhBytes.lengthInBytes, lessThanOrEqualTo(120 * 1024));
+
+        // 3. Pass through processToStickerWebp (as StickerPackManager.replaceStickerInPack does)
+        final saved = await StickerImageProcessor.processToStickerWebp(
+          penuhBytes,
+          maxBytes: 500 * 1024,
+        );
+        expect(saved.webpBytes.lengthInBytes, equals(penuhBytes.lengthInBytes));
+
+        // 4. Verify ALL 4 corners and ALL 4 edges are 100% opaque (full 512x512 edge-to-edge, ZERO shrunk margins!)
+        final decoded = img.decodeWebP(saved.webpBytes);
+        expect(decoded, isNotNull);
+        expect(decoded!.width, equals(512));
+        expect(decoded.height, equals(512));
+        for (final pt in const [
+          (2, 2),
+          (509, 2),
+          (2, 509),
+          (509, 509),
+          (256, 2),
+          (256, 509),
+          (2, 256),
+          (509, 256),
+        ]) {
+          expect(
+            decoded.getPixel(pt.$1, pt.$2).a,
+            greaterThanOrEqualTo(250),
+            reason: 'Penuh sticker shrank / left transparent margin at (${pt.$1}, ${pt.$2})',
+          );
+        }
       },
     );
   });

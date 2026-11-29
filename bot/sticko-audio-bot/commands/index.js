@@ -10,6 +10,80 @@ const MAX_CONCURRENT_MEDIA_JOBS = 2;
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_BANNER_WEBP_PATH = path.resolve(MODULE_DIR, '../assets/sticko-banner.webp');
 
+export const DEFAULT_OPERATING_SCHEDULE = Object.freeze({
+  enabled: process.env.BOT_SCHEDULE_ENABLED !== 'false',
+  startHour: Number(process.env.BOT_ACTIVE_START_HOUR ?? 19), // 7:00 PM
+  endHour: Number(process.env.BOT_ACTIVE_END_HOUR ?? 21), // 9:00 PM
+  tzOffsetMinutes: Number(process.env.BOT_TZ_OFFSET_MINUTES ?? 420), // UTC+7 (WIB)
+  tzLabel: (process.env.BOT_TZ_LABEL || 'WIB').trim() || 'WIB',
+  cooldownMs: Number(process.env.BOT_OFF_HOURS_COOLDOWN_MS ?? 60_000),
+});
+
+function formatHour24(hour) {
+  return `${String(((hour % 24) + 24) % 24).padStart(2, '0')}:00`;
+}
+
+function formatHour12(hour) {
+  const h = ((hour % 24) + 24) % 24;
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12} ${suffix}`;
+}
+
+export function formatActiveHoursLabel(schedule = DEFAULT_OPERATING_SCHEDULE) {
+  const cfg = { ...DEFAULT_OPERATING_SCHEDULE, ...schedule };
+  return `${formatHour24(cfg.startHour)} - ${formatHour24(cfg.endHour)} ${cfg.tzLabel} (${formatHour12(cfg.startHour)} - ${formatHour12(cfg.endHour)})`;
+}
+
+export function getOperatingScheduleStatus(nowMs = Date.now(), schedule = DEFAULT_OPERATING_SCHEDULE) {
+  const cfg = { ...DEFAULT_OPERATING_SCHEDULE, ...schedule };
+  const shifted = new Date(nowMs + cfg.tzOffsetMinutes * 60_000);
+  const hour = shifted.getUTCHours();
+  const minute = shifted.getUTCMinutes();
+  const currentMinutes = hour * 60 + minute;
+  const startMinutes = cfg.startHour * 60;
+  const endMinutes = cfg.endHour * 60;
+
+  let isActive;
+  if (!cfg.enabled) {
+    isActive = true;
+  } else if (startMinutes <= endMinutes) {
+    isActive = currentMinutes >= startMinutes && currentMinutes < endMinutes;
+  } else {
+    isActive = currentMinutes >= startMinutes || currentMinutes < endMinutes;
+  }
+
+  const currentTimeLabel = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} ${cfg.tzLabel}`;
+  return {
+    enabled: Boolean(cfg.enabled),
+    isActive,
+    currentTimeLabel,
+    activeHoursLabel: formatActiveHoursLabel(cfg),
+    tzLabel: cfg.tzLabel,
+  };
+}
+
+export function buildOffHoursAutoReply(nowMs = Date.now(), schedule = DEFAULT_OPERATING_SCHEDULE) {
+  const st = getOperatingScheduleStatus(nowMs, schedule);
+  const infoCard = formatKeyValueBlock([
+    ['Status', 'Sedang Offline / Istirahat'],
+    ['Jam Aktif', st.activeHoursLabel],
+    ['Jadwal', 'Setiap hari'],
+    ['Waktu Kini', st.currentTimeLabel],
+  ]);
+
+  return [
+    `*${BOT_NAME.toUpperCase()} — DI LUAR JAM AKTIF*`,
+    '',
+    infoCard,
+    '',
+    `Mohon maaf, layanan ${BOT_NAME} saat ini sedang tidak aktif.`,
+    'Silakan kirim ulang perintah Anda pada jam operasional di atas.',
+    '',
+    `> Ketik \`!menu\` saat jam aktif untuk melihat daftar perintah.`,
+  ].join('\n');
+}
+
 export function extractCommandText(msg) {
   const content = extractMessageContent(msg?.message);
   if (!content) return '';
@@ -86,10 +160,14 @@ export function createCommandRouter({
   getBotStatus = () => ({}),
   bannerPath = DEFAULT_BANNER_WEBP_PATH,
   downloadMedia,
+  now = () => Date.now(),
+  schedule = DEFAULT_OPERATING_SCHEDULE,
 } = {}) {
+  const scheduleCfg = { ...DEFAULT_OPERATING_SCHEDULE, ...schedule };
   const commands = new Map();
   const orderedCommands = [];
   const mediaPool = createMediaSemaphore(MAX_CONCURRENT_MEDIA_JOBS);
+  const lastOffHoursNotice = new Map();
 
   async function sendBrandedCard(sock, replyJid, captionText, msg) {
     if (typeof sender?.sendImage === 'function') {
@@ -138,6 +216,7 @@ export function createCommandRouter({
 
     const infoCard = formatKeyValueBlock([
       ['Status', 'Online'],
+      ['Jam Aktif', formatActiveHoursLabel(scheduleCfg)],
       ['Nomor', botNum],
       ['Uptime', uptime],
       ['Prefix', `${PREFIX} (wajib di awal pesan)`],
@@ -181,12 +260,13 @@ export function createCommandRouter({
     description: 'Cek latensi respon, uptime, & status server',
     mediaJob: false,
     async execute({ sock, msg, replyJid, receivedAt }) {
-      const latencyMs = Math.max(Date.now() - receivedAt, 1);
+      const latencyMs = Math.max(now() - receivedAt, 1);
       const memMb = (process.memoryUsage().rss / (1024 * 1024)).toFixed(1);
       const uptime = formatUptime(Date.now() - startedAt);
       const st = getBotStatus();
       const statusCard = formatKeyValueBlock([
         ['Respon', `${latencyMs} ms`],
+        ['Jam Aktif', formatActiveHoursLabel(scheduleCfg)],
         ['Uptime', uptime],
         ['Memori', `${memMb} MB`],
         ['Antrean', `${mediaPool.getActiveCount()} aktif / ${mediaPool.getQueueLength()} antre`],
@@ -227,6 +307,7 @@ export function createCommandRouter({
           `2. Ketuk *Kirim Stiker Bersuara via Bot WA*.`,
           `3. Masukkan nomor WhatsApp Anda lalu kirim.`,
           '',
+          `Jam aktif layanan: Setiap hari, ${formatActiveHoursLabel(scheduleCfg)}.`,
           `> Untuk membuat stiker langsung dari chat ini, ketik \`!menu\`.`,
         ].join('\n'),
         msg,
@@ -260,13 +341,39 @@ export function createCommandRouter({
   }
 
   async function handleMessage({ sock, msg, replyJid, rawRemoteJid }) {
-    const receivedAt = Date.now();
+    const receivedAt = now();
     const rawText = extractCommandText(msg);
     const parsed = parseBangCommand(rawText);
     if (!parsed) return false;
 
     const isGroup = String(rawRemoteJid || '').endsWith('@g.us');
     const cmd = commands.get(parsed.name);
+
+    // Operating-hours guard (default 19:00 - 21:00 WIB / 7 PM - 9 PM every day)
+    const scheduleStatus = getOperatingScheduleStatus(receivedAt, scheduleCfg);
+    if (!scheduleStatus.isActive) {
+      if (!isGroup || cmd) {
+        const senderKey = String(msg.key.participant || replyJid);
+        const lastSent = lastOffHoursNotice.get(senderKey) || 0;
+        const cooldown = Math.max(Number(scheduleCfg.cooldownMs) || 0, 0);
+        if (cooldown === 0 || receivedAt - lastSent >= cooldown) {
+          lastOffHoursNotice.set(senderKey, receivedAt);
+          if (lastOffHoursNotice.size > 500) {
+            for (const [k, ts] of lastOffHoursNotice.entries()) {
+              if (receivedAt - ts > Math.max(cooldown, 60_000)) lastOffHoursNotice.delete(k);
+            }
+          }
+          await sender.sendText(
+            sock,
+            replyJid,
+            buildOffHoursAutoReply(receivedAt, scheduleCfg),
+            { quoted: msg },
+          );
+          console.log(`[OffHours] Balasan otomatis -> ${replyJid.split('@')[0]} (!${parsed.name})`);
+        }
+      }
+      return false;
+    }
 
     if (!cmd) {
       // Only notify on unknown `!command` in direct chat so groups stay noise-free
@@ -325,6 +432,7 @@ export function createCommandRouter({
   return {
     handleMessage,
     buildMenuText,
+    getScheduleStatus: () => getOperatingScheduleStatus(now(), scheduleCfg),
     getCommandNames: () => [...commands.keys()],
   };
 }

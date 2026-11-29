@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
@@ -7,6 +8,32 @@ import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:sticker_flutter/services/whatsapp_stickers_service.dart';
+
+class _ProgressIsolatePayload<T> {
+  final T Function(Map<String, dynamic>) worker;
+  final Map<String, dynamic> args;
+  final SendPort sendPort;
+
+  const _ProgressIsolatePayload({
+    required this.worker,
+    required this.args,
+    required this.sendPort,
+  });
+}
+
+void _progressIsolateEntry<T>(_ProgressIsolatePayload<T> payload) {
+  try {
+    final args = Map<String, dynamic>.from(payload.args)
+      ..['progressPort'] = payload.sendPort;
+    final result = payload.worker(args);
+    payload.sendPort.send({'type': 'result', 'data': result});
+  } catch (e) {
+    payload.sendPort.send({
+      'type': 'error',
+      'message': e.toString().replaceFirst('Exception: ', ''),
+    });
+  }
+}
 
 /// Thrown when a `.gif` file only contains a single static frame instead of animation.
 class SingleFrameGifException implements Exception {
@@ -234,7 +261,9 @@ class StickerImageProcessor {
     required String tempOutputDirPath,
     int maxDurationMs = 10000,
     int maxBytes = maxAnimatedFileSizeBytes,
+    void Function(double progress, String? stage)? onProgress,
   }) async {
+    onProgress?.call(0.06, 'Mengekstrak frame & trek audio video...');
     final extracted = await WhatsAppStickersService.extractVideoStickerWithAudio(
       videoPath: videoPath,
       outputDirPath: tempOutputDirPath,
@@ -272,6 +301,7 @@ class StickerImageProcessor {
       throw Exception('Gagal mengekstrak frame visual dari berkas video.');
     }
 
+    onProgress?.call(0.45, 'Mengompres animasi stiker WebP...');
     final processedWebp = await processAnimatedToStickerWebp(
       frames: extracted.frames,
       frameDurationMs: extracted.frameDurationMs,
@@ -280,7 +310,12 @@ class StickerImageProcessor {
           : null,
       maxDurationMs: maxDurationMs,
       maxBytes: maxBytes,
+      displayBox: stickerDimension,
+      onProgress: onProgress == null
+          ? null
+          : (p, stage) => onProgress(0.45 + p * 0.55, stage),
     );
+    onProgress?.call(1.0, 'Selesai memproses video bersuara');
 
     return ProcessedVideoAudioStickerResult(
       webpBytes: processedWebp.webpBytes,
@@ -587,6 +622,53 @@ class StickerImageProcessor {
     });
   }
 
+  /// Runs an isolate worker and forwards intermediate progress messages when [onProgress] is provided.
+  static Future<T> _runIsolateWithProgress<T>(
+    T Function(Map<String, dynamic>) worker,
+    Map<String, dynamic> args, {
+    void Function(double progress, String? stage)? onProgress,
+  }) async {
+    if (onProgress == null) {
+      return compute(worker, args);
+    }
+    final receivePort = ReceivePort();
+    final completer = Completer<T>();
+    final sub = receivePort.listen((message) {
+      if (message is Map) {
+        final type = message['type'];
+        if (type == 'progress') {
+          final value = (message['value'] as num).toDouble().clamp(0.0, 1.0);
+          onProgress(value, message['stage'] as String?);
+        } else if (type == 'result') {
+          if (!completer.isCompleted) {
+            completer.complete(message['data'] as T);
+          }
+        } else if (type == 'error') {
+          if (!completer.isCompleted) {
+            completer.completeError(
+              Exception(message['message']?.toString() ?? 'Pemrosesan stiker gagal.'),
+            );
+          }
+        }
+      }
+    });
+
+    try {
+      await Isolate.spawn(
+        _progressIsolateEntry<T>,
+        _ProgressIsolatePayload<T>(
+          worker: worker,
+          args: args,
+          sendPort: receivePort.sendPort,
+        ),
+      );
+      return await completer.future;
+    } finally {
+      await sub.cancel();
+      receivePort.close();
+    }
+  }
+
   /// Strictly validate and convert animated `.gif` bytes into compliant WhatsApp animated WebP
   /// (512x512, <= 500 KB, <= 10s, infinite loop). Rejects non-GIF or single-frame files.
   /// Uses native Skia C++ GIF decoding first for full Giphy/web GIF spec compliance.
@@ -594,11 +676,13 @@ class StickerImageProcessor {
     required Uint8List gifBytes,
     int maxDurationMs = 10000,
     int maxBytes = maxAnimatedFileSizeBytes,
+    void Function(double progress, String? stage)? onProgress,
   }) async {
     if (!isAnimatedGif(gifBytes)) {
       throw Exception('Format berkas tidak didukung. Gunakan format animasi .gif.');
     }
 
+    onProgress?.call(0.08, 'Membaca frame animasi .gif...');
     final nativeDecoded = await _decodeGifWithNativeCodec(
       gifBytes,
       maxDurationMs: maxDurationMs,
@@ -606,14 +690,23 @@ class StickerImageProcessor {
     );
 
     if (nativeDecoded != null) {
-      return await compute(_isolateProcessAnimatedSticker, {
-        'rgbaFrames': nativeDecoded.rgbaFrames,
-        'rgbaWidth': nativeDecoded.width,
-        'rgbaHeight': nativeDecoded.height,
-        'frameDurations': nativeDecoded.durations,
-        'maxDurationMs': maxDurationMs,
-        'maxBytes': maxBytes,
-      });
+      onProgress?.call(0.28, 'Mengompres animasi WebP...');
+      final result = await _runIsolateWithProgress<ProcessedStickerResult>(
+        _isolateProcessAnimatedSticker,
+        {
+          'rgbaFrames': nativeDecoded.rgbaFrames,
+          'rgbaWidth': nativeDecoded.width,
+          'rgbaHeight': nativeDecoded.height,
+          'frameDurations': nativeDecoded.durations,
+          'maxDurationMs': maxDurationMs,
+          'maxBytes': maxBytes,
+        },
+        onProgress: onProgress == null
+            ? null
+            : (p, stage) => onProgress(0.28 + p * 0.72, stage),
+      );
+      onProgress?.call(1.0, 'Selesai memproses animasi .gif');
+      return result;
     }
 
     if (!hasMultipleGifFrames(gifBytes)) {
@@ -625,6 +718,7 @@ class StickerImageProcessor {
       bytes: gifBytes,
       maxDurationMs: maxDurationMs,
       maxBytes: maxBytes,
+      onProgress: onProgress,
     );
   }
 
@@ -637,33 +731,49 @@ class StickerImageProcessor {
     List<int>? frameDurations,
     int maxDurationMs = 10000,
     int maxBytes = maxAnimatedFileSizeBytes,
+    int displayBox = targetInnerBox,
+    void Function(double progress, String? stage)? onProgress,
   }) async {
     if (bytes != null && isAnimatedGif(bytes)) {
+      onProgress?.call(0.08, 'Membaca frame animasi .gif...');
       final nativeDecoded = await _decodeGifWithNativeCodec(
         bytes,
         maxDurationMs: maxDurationMs,
         requireMultipleFrames: false,
       );
       if (nativeDecoded != null) {
-        return await compute(_isolateProcessAnimatedSticker, {
-          'rgbaFrames': nativeDecoded.rgbaFrames,
-          'rgbaWidth': nativeDecoded.width,
-          'rgbaHeight': nativeDecoded.height,
-          'frameDurations': nativeDecoded.durations,
-          'maxDurationMs': maxDurationMs,
-          'maxBytes': maxBytes,
-        });
+        onProgress?.call(0.28, 'Mengompres animasi WebP...');
+        return await _runIsolateWithProgress<ProcessedStickerResult>(
+          _isolateProcessAnimatedSticker,
+          {
+            'rgbaFrames': nativeDecoded.rgbaFrames,
+            'rgbaWidth': nativeDecoded.width,
+            'rgbaHeight': nativeDecoded.height,
+            'frameDurations': nativeDecoded.durations,
+            'maxDurationMs': maxDurationMs,
+            'maxBytes': maxBytes,
+            'displayBox': displayBox,
+          },
+          onProgress: onProgress == null
+              ? null
+              : (p, stage) => onProgress(0.28 + p * 0.72, stage),
+        );
       }
     }
 
-    return await compute(_isolateProcessAnimatedSticker, {
-      'bytes': bytes,
-      'frames': frames,
-      'frameDurationMs': frameDurationMs,
-      'frameDurations': frameDurations,
-      'maxDurationMs': maxDurationMs,
-      'maxBytes': maxBytes,
-    });
+    return await _runIsolateWithProgress<ProcessedStickerResult>(
+      _isolateProcessAnimatedSticker,
+      {
+        'bytes': bytes,
+        'frames': frames,
+        'frameDurationMs': frameDurationMs,
+        'frameDurations': frameDurations,
+        'maxDurationMs': maxDurationMs,
+        'maxBytes': maxBytes,
+        'displayBox': displayBox,
+      },
+      onProgress: onProgress,
+    );
   }
 
   /// Background isolate processor function. Supports both Uint8List and Map arguments.
@@ -921,7 +1031,14 @@ class StickerImageProcessor {
     final defaultFrameDuration = (map['frameDurationMs'] as int?) ?? 100;
     final maxDurationMs = (map['maxDurationMs'] as int?) ?? 10000;
     final maxBytes = (map['maxBytes'] as int?) ?? maxAnimatedFileSizeBytes;
+    final displayBox =
+        ((map['displayBox'] as int?) ?? targetInnerBox).clamp(256, stickerDimension);
+    final progressPort = map['progressPort'] as SendPort?;
+    void emitProgress(double value, [String? stage]) {
+      progressPort?.send({'type': 'progress', 'value': value, 'stage': stage});
+    }
 
+    emitProgress(0.08, 'Menyiapkan frame animasi...');
     const int maxWorkingFrames = 240;
     List<img.Image> frameImages = [];
     List<int> frameDurations = [];
@@ -1068,13 +1185,23 @@ class StickerImageProcessor {
     frameImages = deduped.frames;
     frameDurations = deduped.durations;
 
-    img.Image buildAnimationSequence(List<img.Image> frames, List<int> durations, int innerSize) {
+    // Builds a 512x512 animation keeping the visual display span fixed at [displayBox].
+    // When [softWorkBox] < [displayBox], frames are low-pass softened at [softWorkBox] and
+    // stretched back to [displayBox] so WebP shrinks cleanly WITHOUT shrinking visual size.
+    img.Image buildAnimationSequence(
+      List<img.Image> frames,
+      List<int> durations,
+      int displaySize, {
+      int? softWorkBox,
+    }) {
       final animation = img.Image(
         width: stickerDimension,
         height: stickerDimension,
         numChannels: 4,
       );
       animation.loopCount = 0; // Infinite loop required by WhatsApp
+      final effectiveWorkBox =
+          (softWorkBox != null && softWorkBox < displaySize) ? softWorkBox : displaySize;
 
       for (int i = 0; i < frames.length; i++) {
         final src = frames[i];
@@ -1091,23 +1218,48 @@ class StickerImageProcessor {
         int targetWidth;
         int targetHeight;
         if (src.width >= src.height) {
-          targetWidth = innerSize;
-          targetHeight = (src.height * innerSize / src.width).round();
+          targetWidth = displaySize;
+          targetHeight = (src.height * displaySize / src.width).round();
         } else {
-          targetHeight = innerSize;
-          targetWidth = (src.width * innerSize / src.height).round();
+          targetHeight = displaySize;
+          targetWidth = (src.width * displaySize / src.height).round();
         }
         if (targetWidth <= 0) targetWidth = 1;
         if (targetHeight <= 0) targetHeight = 1;
 
-        final resized = (src.width == targetWidth && src.height == targetHeight)
-            ? src
-            : img.copyResize(
-                src,
-                width: targetWidth,
-                height: targetHeight,
-                interpolation: img.Interpolation.linear,
-              );
+        img.Image resized;
+        if (effectiveWorkBox < displaySize) {
+          int workW;
+          int workH;
+          if (src.width >= src.height) {
+            workW = effectiveWorkBox;
+            workH = (src.height * effectiveWorkBox / src.width).round().clamp(1, effectiveWorkBox);
+          } else {
+            workH = effectiveWorkBox;
+            workW = (src.width * effectiveWorkBox / src.height).round().clamp(1, effectiveWorkBox);
+          }
+          final soft = img.copyResize(
+            src,
+            width: workW,
+            height: workH,
+            interpolation: img.Interpolation.average,
+          );
+          resized = img.copyResize(
+            soft,
+            width: targetWidth,
+            height: targetHeight,
+            interpolation: img.Interpolation.linear,
+          );
+        } else {
+          resized = (src.width == targetWidth && src.height == targetHeight)
+              ? src
+              : img.copyResize(
+                  src,
+                  width: targetWidth,
+                  height: targetHeight,
+                  interpolation: img.Interpolation.linear,
+                );
+        }
 
         final dstX = (stickerDimension - resized.width) ~/ 2;
         final dstY = (stickerDimension - resized.height) ~/ 2;
@@ -1142,8 +1294,10 @@ class StickerImageProcessor {
           byteSize: bytes.lengthInBytes,
         );
 
-    // Step 1: 100% ORIGINAL FPS on full 480px inner canvas with adaptive quality jump
-    final fullAnim = buildAnimationSequence(frameImages, frameDurations, targetInnerBox);
+    // Step 1: 100% ORIGINAL FPS at full [displayBox] with adaptive quality jump
+    emitProgress(0.28, 'Menyusun kanvas stiker 512x512...');
+    final fullAnim = buildAnimationSequence(frameImages, frameDurations, displayBox);
+    emitProgress(0.45, 'Mengompres animasi WebP...');
     final initialQuality = frameImages.length >= 60 ? 65 : 75;
     final probeBytes = encodeLossyWebp(
       fullAnim,
@@ -1152,6 +1306,7 @@ class StickerImageProcessor {
       alphaQuality: 90,
     );
     if (probeBytes.lengthInBytes <= maxBytes) {
+      emitProgress(0.98, 'Menyelesaikan kompresi...');
       return toResult(probeBytes);
     }
 
@@ -1176,7 +1331,12 @@ class StickerImageProcessor {
       ];
     }
 
-    for (final tier in step1Tiers) {
+    for (int i = 0; i < step1Tiers.length; i++) {
+      final tier = step1Tiers[i];
+      emitProgress(
+        0.52 + (i + 1) / (step1Tiers.length + 1) * 0.18,
+        'Mengoptimalkan kualitas WebP...',
+      );
       final candidate = encodeLossyWebp(
         fullAnim,
         quality: tier.q,
@@ -1184,36 +1344,45 @@ class StickerImageProcessor {
         alphaQuality: tier.aq,
       );
       if (candidate.lengthInBytes <= maxBytes) {
+        emitProgress(0.98, 'Menyelesaikan kompresi...');
         return toResult(candidate);
       }
     }
 
-    // Step 2: STILL 100% ORIGINAL FPS — gently scale inner sticker box before ever dropping frames
+    // Step 2: STILL 100% ORIGINAL FPS & FULL [displayBox] — low-pass soften detail without shrinking margins
+    emitProgress(0.72, 'Menyesuaikan ukuran < 500 KB...');
     for (final cfg in const [
-      (box: 416, tiers: [(q: 44, m: 2, aq: 82), (q: 26, m: 4, aq: 76)]),
-      (box: 352, tiers: [(q: 36, m: 2, aq: 76), (q: 20, m: 4, aq: 72)]),
-      (box: 288, tiers: [(q: 28, m: 4, aq: 72), (q: 14, m: 4, aq: 68)]),
+      (workBox: 384, tiers: [(q: 42, m: 2, aq: 82), (q: 24, m: 4, aq: 76)]),
+      (workBox: 304, tiers: [(q: 32, m: 4, aq: 74), (q: 16, m: 4, aq: 70)]),
     ]) {
-      final scaledAnim = buildAnimationSequence(frameImages, frameDurations, cfg.box);
+      final softAnim = buildAnimationSequence(
+        frameImages,
+        frameDurations,
+        displayBox,
+        softWorkBox: cfg.workBox,
+      );
       for (final tier in cfg.tiers) {
         final candidate = encodeLossyWebp(
-          scaledAnim,
+          softAnim,
           quality: tier.q,
           method: tier.m,
           alphaQuality: tier.aq,
         );
         if (candidate.lengthInBytes <= maxBytes) {
+          emitProgress(0.98, 'Menyelesaikan kompresi...');
           return toResult(candidate);
         }
       }
+      emitProgress(0.80, 'Menyesuaikan ukuran < 500 KB...');
     }
 
-    // Step 3: Last resort — smooth time-uniform FPS resampling with high ceilings (no abrupt 60-frame cliff)
+    // Step 3: Last resort — smooth time-uniform FPS resampling STILL keeping full [displayBox]
+    emitProgress(0.85, 'Mengoptimalkan frame animasi...');
     for (final plan in const [
-      (ratio: 0.80, maxCap: 180, box: 352, q1: 28, q2: 16),
-      (ratio: 0.65, maxCap: 140, box: 320, q1: 24, q2: 14),
-      (ratio: 0.50, maxCap: 100, box: 288, q1: 20, q2: 12),
-      (ratio: 0.38, maxCap: 72, box: 256, q1: 18, q2: 12),
+      (ratio: 0.80, maxCap: 180, workBox: 352, q1: 28, q2: 16),
+      (ratio: 0.65, maxCap: 140, workBox: 304, q1: 24, q2: 14),
+      (ratio: 0.50, maxCap: 100, workBox: 272, q1: 20, q2: 12),
+      (ratio: 0.38, maxCap: 72, workBox: 240, q1: 18, q2: 12),
     ]) {
       final targetCount =
           (frameImages.length * plan.ratio).round().clamp(2, plan.maxCap);
@@ -1228,7 +1397,8 @@ class StickerImageProcessor {
       final resampledAnim = buildAnimationSequence(
         resampled.items,
         resampled.durations,
-        plan.box,
+        displayBox,
+        softWorkBox: plan.workBox,
       );
       for (final q in [plan.q1, plan.q2]) {
         final candidate = encodeLossyWebp(
@@ -1243,7 +1413,7 @@ class StickerImageProcessor {
       }
     }
 
-    // Fallback: keep as many time-uniform frames as possible while guaranteeing <= 500 KB
+    // Fallback: keep full [displayBox] visual size while guaranteeing <= maxBytes
     for (final cap in const [48, 32, 20]) {
       final fallbackResampled = _resampleGenericUniformly(
         frameImages,
@@ -1254,7 +1424,8 @@ class StickerImageProcessor {
       final fallbackAnim = buildAnimationSequence(
         fallbackResampled.items,
         fallbackResampled.durations,
-        cap >= 32 ? 256 : 224,
+        displayBox,
+        softWorkBox: cap >= 32 ? 240 : 200,
       );
       final webpBytes = encodeLossyWebp(
         fallbackAnim,
@@ -1383,40 +1554,87 @@ class StickerImageProcessor {
     return file;
   }
 
-  /// Compute the automatic scale factor needed to make non-transparent video content
-  /// fill the entire 512x512 square canvas edge-to-edge (`Penuh` / `Bulat` crop modes).
-  static double computeContentFillScale(Uint8List bytes) {
+  /// Compute robust opaque content bounds and auto-scale factors (`fitScale` & `fillScale`)
+  /// while ignoring faint lossy-WebP alpha halos around transparent margins.
+  static ({double fitScale, double fillScale}) computeContentScaleMetrics(Uint8List bytes) {
     try {
       final frame0 = img.decodeImage(bytes, frame: 0);
       if (frame0 == null || frame0.width <= 0 || frame0.height <= 0) {
-        return 1.0;
+        return (fitScale: 1.0, fillScale: 1.0);
       }
       final rgba = _toStandaloneRgbaFrame(frame0);
-      int minX = rgba.width;
-      int maxX = -1;
-      int minY = rgba.height;
-      int maxY = -1;
+      final w = rgba.width;
+      final h = rgba.height;
+      final buf = rgba.toUint8List();
 
-      for (int y = 0; y < rgba.height; y++) {
-        for (int x = 0; x < rgba.width; x++) {
-          if (rgba.getPixel(x, y).a > 8) {
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
+      final rowCounts = Int32List(h);
+      final colCounts = Int32List(w);
+      int rawMinX = w;
+      int rawMaxX = -1;
+      int rawMinY = h;
+      int rawMaxY = -1;
+
+      for (int y = 0; y < h; y++) {
+        final rowOffset = y * w * 4;
+        for (int x = 0; x < w; x++) {
+          if (buf[rowOffset + x * 4 + 3] > 24) {
+            rowCounts[y]++;
+            colCounts[x]++;
+            if (x < rawMinX) rawMinX = x;
+            if (x > rawMaxX) rawMaxX = x;
+            if (y < rawMinY) rawMinY = y;
+            if (y > rawMaxY) rawMaxY = y;
           }
         }
       }
 
-      if (maxX < minX || maxY < minY) return 1.0;
+      if (rawMaxX < rawMinX || rawMaxY < rawMinY) {
+        return (fitScale: 1.0, fillScale: 1.0);
+      }
+
+      // Require >= 2 opaque pixels per row/column to resist single-pixel lossy WebP alpha noise
+      final minLinePixels = math.max(2, math.min(w, h) ~/ 64);
+      int minX = w;
+      int maxX = -1;
+      for (int x = 0; x < w; x++) {
+        if (colCounts[x] >= minLinePixels) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
+      }
+      int minY = h;
+      int maxY = -1;
+      for (int y = 0; y < h; y++) {
+        if (rowCounts[y] >= minLinePixels) {
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+      if (maxX < minX || maxY < minY) {
+        minX = rawMinX;
+        maxX = rawMaxX;
+        minY = rawMinY;
+        maxY = rawMaxY;
+      }
+
       final contentW = (maxX - minX + 1).toDouble();
       final contentH = (maxY - minY + 1).toDouble();
-      final scaleX = rgba.width / contentW;
-      final scaleY = rgba.height / contentH;
-      return math.max(scaleX, scaleY).clamp(1.0, 3.5);
+      final scaleX = w / contentW;
+      final scaleY = h / contentH;
+      final fitScale = math.min(scaleX, scaleY).clamp(1.0, 4.0);
+      // Tiny +1% overshoot prevents 1-pixel transparent edge slivers after bilinear resampling
+      final rawFill = math.max(scaleX, scaleY);
+      final fillScale = (rawFill > 1.005 ? rawFill * 1.01 : 1.0).clamp(1.0, 4.0);
+      return (fitScale: fitScale, fillScale: fillScale);
     } catch (_) {
-      return 1.0;
+      return (fitScale: 1.0, fillScale: 1.0);
     }
+  }
+
+  /// Compute the automatic scale factor needed to make non-transparent video content
+  /// fill the entire 512x512 square canvas edge-to-edge (`Penuh` / `Bulat` crop modes).
+  static double computeContentFillScale(Uint8List bytes) {
+    return computeContentScaleMetrics(bytes).fillScale;
   }
 
   /// Apply interactive crop (`Fit` / `Penuh` / `Bulat`), pan offset, and zoom scale
@@ -1430,17 +1648,22 @@ class StickerImageProcessor {
     double modeBaseScale = 1.0,
     bool circleMask = false,
     int maxBytes = maxAnimatedFileSizeBytes,
+    void Function(double progress, String? stage)? onProgress,
   }) async {
-    return compute(_isolateTransformAnimatedSticker, {
-      'bytes': webpBytes,
-      'userScale': userScale,
-      'panX': panX,
-      'panY': panY,
-      'canvasSize': canvasSize,
-      'modeBaseScale': modeBaseScale,
-      'circleMask': circleMask,
-      'maxBytes': maxBytes,
-    });
+    return _runIsolateWithProgress<Uint8List>(
+      _isolateTransformAnimatedSticker,
+      {
+        'bytes': webpBytes,
+        'userScale': userScale,
+        'panX': panX,
+        'panY': panY,
+        'canvasSize': canvasSize,
+        'modeBaseScale': modeBaseScale,
+        'circleMask': circleMask,
+        'maxBytes': maxBytes,
+      },
+      onProgress: onProgress,
+    );
   }
 
   static Uint8List _isolateTransformAnimatedSticker(Map<String, dynamic> args) {
@@ -1452,7 +1675,12 @@ class StickerImageProcessor {
     final modeBaseScale = ((args['modeBaseScale'] as num?)?.toDouble() ?? 1.0).clamp(0.25, 6.0);
     final circleMask = args['circleMask'] == true;
     final maxBytes = (args['maxBytes'] as int?) ?? maxAnimatedFileSizeBytes;
+    final progressPort = args['progressPort'] as SendPort?;
+    void emitProgress(double value, [String? stage]) {
+      progressPort?.send({'type': 'progress', 'value': value, 'stage': stage});
+    }
 
+    emitProgress(0.08, 'Membaca frame stiker animasi...');
     final decoded = img.decodeWebP(bytes) ?? img.decodeImage(bytes);
     if (decoded == null) return bytes;
 
@@ -1467,24 +1695,37 @@ class StickerImageProcessor {
     }
     if (srcFrames.isEmpty) return bytes;
 
-    List<img.Image> renderTransformedFrames(int targetDim) {
+    // Clamp total animation duration <= 10,000ms so StickerPackManager pass-through never re-boxes output
+    int totalDurMs = 0;
+    for (int i = 0; i < durations.length; i++) {
+      totalDurMs += durations[i];
+      if (totalDurMs > 10000) {
+        durations[i] = (durations[i] - (totalDurMs - 10000)).clamp(16, 10000);
+        totalDurMs = 10000;
+      }
+    }
+
+    // Renders EVERY transformed frame onto the FULL 512x512 canvas edge-to-edge (0px artificial margin).
+    // When [workDim] < 512, renders at [workDim] and upscales back to full 512x512 so WebP size drops
+    // cleanly without shrinking the user's Penuh / Fit / Bulat framing.
+    List<img.Image> renderTransformedFrames(int workDim) {
       final srcW = srcFrames.first.width;
       final srcH = srcFrames.first.height;
       final halfCanvas = canvasSize * 0.5;
-      final outToCanvas = canvasSize / targetDim;
+      final outToCanvas = canvasSize / workDim;
 
       // Precompute source X/Y coordinates & bilinear weights once for all frames
-      final x0Arr = Int32List(targetDim);
-      final x1Arr = Int32List(targetDim);
-      final wxArr = Int32List(targetDim); // 0..256 fixed-point
-      final xValid = Uint8List(targetDim);
+      final x0Arr = Int32List(workDim);
+      final x1Arr = Int32List(workDim);
+      final wxArr = Int32List(workDim); // 0..256 fixed-point
+      final xValid = Uint8List(workDim);
 
-      final y0Arr = Int32List(targetDim);
-      final y1Arr = Int32List(targetDim);
-      final wyArr = Int32List(targetDim);
-      final yValid = Uint8List(targetDim);
+      final y0Arr = Int32List(workDim);
+      final y1Arr = Int32List(workDim);
+      final wyArr = Int32List(workDim);
+      final yValid = Uint8List(workDim);
 
-      for (int ox = 0; ox < targetDim; ox++) {
+      for (int ox = 0; ox < workDim; ox++) {
         final vx = (ox + 0.5) * outToCanvas;
         final cx = (vx - panX) / userScale;
         final nx = (cx - halfCanvas) / (halfCanvas * modeBaseScale);
@@ -1499,7 +1740,7 @@ class StickerImageProcessor {
         }
       }
 
-      for (int oy = 0; oy < targetDim; oy++) {
+      for (int oy = 0; oy < workDim; oy++) {
         final vy = (oy + 0.5) * outToCanvas;
         final cy = (vy - panY) / userScale;
         final ny = (cy - halfCanvas) / (halfCanvas * modeBaseScale);
@@ -1517,13 +1758,13 @@ class StickerImageProcessor {
       // Precompute smooth circular alpha mask (0..256) when circleMask is enabled
       Int32List? circleAlphaMask;
       if (circleMask) {
-        circleAlphaMask = Int32List(targetDim * targetDim);
-        final center = (targetDim - 1) * 0.5;
-        final radius = targetDim * 0.5;
-        for (int oy = 0; oy < targetDim; oy++) {
+        circleAlphaMask = Int32List(workDim * workDim);
+        final center = (workDim - 1) * 0.5;
+        final radius = workDim * 0.5;
+        for (int oy = 0; oy < workDim; oy++) {
           final dy = oy - center;
-          final rowOffset = oy * targetDim;
-          for (int ox = 0; ox < targetDim; ox++) {
+          final rowOffset = oy * workDim;
+          for (int ox = 0; ox < workDim; ox++) {
             final dx = ox - center;
             final dist = math.sqrt(dx * dx + dy * dy);
             if (dist <= radius - 1.0) {
@@ -1540,24 +1781,23 @@ class StickerImageProcessor {
       for (int fIdx = 0; fIdx < srcFrames.length; fIdx++) {
         final src = srcFrames[fIdx];
         final srcBuf = src.toUint8List();
-        final dst = img.Image(
-          width: stickerDimension,
-          height: stickerDimension,
+        final workImg = img.Image(
+          width: workDim,
+          height: workDim,
           numChannels: 4,
         );
-        final dstBuf = dst.toUint8List();
-        final padOffset = (stickerDimension - targetDim) ~/ 2;
+        final dstBuf = workImg.toUint8List();
 
-        for (int oy = 0; oy < targetDim; oy++) {
+        for (int oy = 0; oy < workDim; oy++) {
           if (yValid[oy] == 0) continue;
           final y0 = y0Arr[oy];
           final y1 = y1Arr[oy];
           final wy = wyArr[oy];
           final iwy = 256 - wy;
-          final dstRow = ((oy + padOffset) * stickerDimension + padOffset) * 4;
-          final maskRow = oy * targetDim;
+          final dstRow = oy * workDim * 4;
+          final maskRow = oy * workDim;
 
-          for (int ox = 0; ox < targetDim; ox++) {
+          for (int ox = 0; ox < workDim; ox++) {
             if (xValid[ox] == 0) continue;
             final maskVal = circleAlphaMask != null ? circleAlphaMask[maskRow + ox] : 256;
             if (maskVal == 0) continue;
@@ -1602,10 +1842,25 @@ class StickerImageProcessor {
                     srcBuf[p11 + 3] * w11 +
                     32768) >>
                 16;
-            dstBuf[dIdx + 3] = (rawAlpha * maskVal) >> 8;
+            var outAlpha = (rawAlpha * maskVal) >> 8;
+            // Snap nearly-opaque pixels to 255 so full-bleed Penuh frames omit unnecessary ALPH chunks
+            if (!circleMask && outAlpha >= 248) outAlpha = 255;
+            dstBuf[dIdx + 3] = outAlpha;
           }
         }
-        rendered.add(dst);
+
+        if (workDim == stickerDimension) {
+          rendered.add(workImg);
+        } else {
+          rendered.add(
+            img.copyResize(
+              workImg,
+              width: stickerDimension,
+              height: stickerDimension,
+              interpolation: img.Interpolation.linear,
+            ),
+          );
+        }
       }
       return rendered;
     }
@@ -1631,62 +1886,93 @@ class StickerImageProcessor {
       );
     }
 
-    // Try full 512x512 canvas first across quality tiers
+    // Step 1: Full sharp 512x512 edge-to-edge at 100% original FPS with overshoot-guided jump
+    emitProgress(0.24, 'Menerapkan ukuran & posisi bingkai...');
     final fullFrames = renderTransformedFrames(stickerDimension);
-    for (final tier in const [
-      (q: 72, m: 2, aq: 88),
-      (q: 50, m: 2, aq: 84),
-      (q: 34, m: 4, aq: 78),
-      (q: 22, m: 4, aq: 72),
-      (q: 15, m: 4, aq: 65),
-    ]) {
-      final encoded = encodeAnim(fullFrames, durations, tier.q, tier.m, tier.aq);
-      if (encoded.lengthInBytes <= maxBytes) {
-        return encoded;
-      }
+    emitProgress(0.46, 'Mengompres stiker WebP 512x512...');
+    final initialQ = fullFrames.length >= 60 ? 60 : 72;
+    final probeBytes = encodeAnim(fullFrames, durations, initialQ, 2, 86);
+    if (probeBytes.lengthInBytes <= maxBytes) {
+      emitProgress(0.98, 'Menyelesaikan penyimpanan...');
+      return probeBytes;
     }
 
-    // Step 2: STILL 100% ORIGINAL FPS at gentler scale before dropping any frames
-    for (final dim in const [416, 352]) {
-      final scaledFrames = renderTransformedFrames(dim);
-      for (final q in const [36, 20, 14]) {
-        final encoded = encodeAnim(scaledFrames, durations, q, 4, 72);
+    Uint8List bestBytes = probeBytes;
+    final overshoot = probeBytes.lengthInBytes / maxBytes;
+    if (overshoot <= 2.0) {
+      final step1Tiers = overshoot <= 1.35
+          ? const [(q: 46, m: 2, aq: 82), (q: 26, m: 3, aq: 76), (q: 15, m: 3, aq: 70)]
+          : const [(q: 28, m: 2, aq: 76), (q: 15, m: 3, aq: 70)];
+      for (int i = 0; i < step1Tiers.length; i++) {
+        final tier = step1Tiers[i];
+        emitProgress(
+          0.55 + (i + 1) / (step1Tiers.length + 1) * 0.15,
+          'Mengoptimalkan kualitas stiker...',
+        );
+        final encoded = encodeAnim(fullFrames, durations, tier.q, tier.m, tier.aq);
+        if (encoded.lengthInBytes < bestBytes.lengthInBytes) bestBytes = encoded;
         if (encoded.lengthInBytes <= maxBytes) {
+          emitProgress(0.98, 'Menyelesaikan penyimpanan...');
           return encoded;
         }
       }
     }
 
-    // Step 3: Last resort for ultra-dense clips — preserve high FPS ceilings while keeping crop/zoom
-    for (final plan in const [
-      (ratio: 0.80, maxCap: 160, dim: 384),
-      (ratio: 0.60, maxCap: 110, dim: 352),
-      (ratio: 0.42, maxCap: 72, dim: 320),
-    ]) {
-      final targetCount = (fullFrames.length * plan.ratio).round().clamp(2, plan.maxCap);
-      if (targetCount >= fullFrames.length) continue;
-      final resampledFrames = renderTransformedFrames(plan.dim);
+    // Step 2: STILL 100% ORIGINAL FPS & FULL 512x512 EDGE-TO-EDGE (low-pass soft stretch, zero margin shrink!)
+    emitProgress(0.72, 'Menyesuaikan ukuran < 500 KB...');
+    List<img.Image> softBaseFrames = fullFrames;
+    final softWorkDims = overshoot <= 2.4 ? const [368, 288] : const [288];
+    for (final workDim in softWorkDims) {
+      softBaseFrames = renderTransformedFrames(workDim);
+      for (final tier in const [(q: 26, m: 2, aq: 72), (q: 13, m: 3, aq: 68)]) {
+        final encoded = encodeAnim(softBaseFrames, durations, tier.q, tier.m, tier.aq);
+        if (encoded.lengthInBytes < bestBytes.lengthInBytes) bestBytes = encoded;
+        if (encoded.lengthInBytes <= maxBytes) {
+          emitProgress(0.98, 'Menyelesaikan penyimpanan...');
+          return encoded;
+        }
+      }
+      emitProgress(0.82, 'Menyesuaikan ukuran < 500 KB...');
+    }
+
+    // Step 3: Last resort for ultra-dense clips — overshoot-estimated FPS resample STILL at FULL 512x512 edge-to-edge
+    emitProgress(0.88, 'Menyempurnakan hasil akhir...');
+    final estimatedRatio = (maxBytes / bestBytes.lengthInBytes * 0.88).clamp(0.20, 0.82);
+    final candidateRatios = <double>{
+      estimatedRatio,
+      (estimatedRatio * 0.72).clamp(0.18, 0.70),
+      0.35,
+    }.toList()
+      ..sort((a, b) => b.compareTo(a));
+
+    for (final ratio in candidateRatios) {
+      final targetCount = (softBaseFrames.length * ratio).round().clamp(2, 160);
+      if (targetCount >= softBaseFrames.length) continue;
       final resampled = _resampleGenericUniformly(
-        resampledFrames,
+        softBaseFrames,
         durations,
         targetCount,
         10000,
       );
-      for (final q in const [28, 18, 14]) {
-        final encoded = encodeAnim(resampled.items, resampled.durations, q, 4, 70);
-        if (encoded.lengthInBytes <= maxBytes) {
-          return encoded;
-        }
+      for (final tier in const [(q: 20, m: 2, aq: 68), (q: 12, m: 3, aq: 64)]) {
+        final encoded = encodeAnim(resampled.items, resampled.durations, tier.q, tier.m, tier.aq);
+        if (encoded.lengthInBytes < bestBytes.lengthInBytes) bestBytes = encoded;
+        if (encoded.lengthInBytes <= maxBytes) return encoded;
       }
     }
 
-    final compactFrames = renderTransformedFrames(320);
+    final fallbackFrames = renderTransformedFrames(200);
+    final fallbackCount =
+        (fallbackFrames.length * (maxBytes / bestBytes.lengthInBytes * 0.75))
+            .round()
+            .clamp(2, math.min(24, fallbackFrames.length))
+            .toInt();
     final capped = _resampleGenericUniformly(
-      compactFrames,
+      fallbackFrames,
       durations,
-      compactFrames.length > 36 ? 36 : compactFrames.length,
+      fallbackCount,
       10000,
     );
-    return encodeAnim(capped.items, capped.durations, 14, 4, 65);
+    return encodeAnim(capped.items, capped.durations, 10, 3, 60);
   }
 }

@@ -568,6 +568,7 @@ async function startWhatsAppBot() {
         isWaConnected = true;
         connectedBotNumber = sock.user?.id?.split(':')[0]?.split('@')[0] || cachedPairingPhone || null;
         console.log(`\n✅ Sticko Bot TERHUBUNG ke WhatsApp (Nomor Bot: ${connectedBotNumber || 'aktif'})`);
+        console.log(`⏰ Jam aktif layanan: ${commandRouter.getScheduleStatus().activeHoursLabel} (setiap hari)`);
         console.log('📋 Perintah aktif: !menu, !sa, !s, !wm, !toimg, !tovid, !togif, !tomp3, !tovn, !smeme, !status, !sticko\n');
         ensureBotOwnLid(sock, saveCreds).catch(() => {});
       } else if (connection === 'close') {
@@ -653,6 +654,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
 
   if (req.method === 'GET' && url.pathname === '/api/status') {
+    const sched = commandRouter.getScheduleStatus();
     sendJson(res, 200, {
       ok: true,
       connected: isWaConnected,
@@ -660,6 +662,8 @@ const server = http.createServer(async (req, res) => {
       service: 'sticko-audio-bot',
       authMode: 'pairing-code',
       studioCommands: commandRouter.getCommandNames().length,
+      activeHours: sched.activeHoursLabel,
+      withinActiveHours: sched.isActive,
     });
     return;
   }

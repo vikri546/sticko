@@ -32,9 +32,11 @@ import {
   ensureSoundStickerProtoPatch,
 } from '../lib/wa-media.js';
 import {
+  buildOffHoursAutoReply,
   createCommandRouter,
   DEFAULT_BANNER_WEBP_PATH,
   extractCommandText,
+  getOperatingScheduleStatus,
   parseBangCommand,
 } from '../commands/index.js';
 import {
@@ -246,8 +248,10 @@ test('command router enforces ! prefix only and displays !menu cleanly', async (
       sentTexts.push({ jid, text });
     },
   };
+  const IN_HOURS_WIB_MS = Date.UTC(2026, 0, 1, 13, 0, 0); // 20:00 WIB (inside 19:00-21:00 WIB)
   const router = createCommandRouter({
     sender: fakeSender,
+    now: () => IN_HOURS_WIB_MS,
     getBotStatus: () => ({ connected: true, botNumber: '6285165569106' }),
   });
 
@@ -286,7 +290,7 @@ test('command router enforces ! prefix only and displays !menu cleanly', async (
   });
   assert.equal(handledMenu, true);
   assert.equal(sentTexts.length, 1);
-  for (const token of ['!sa', '!s', '!wm', '!toimg', '!tovid', '!tomp3', '!tovn', '!smeme', '!menu']) {
+  for (const token of ['!sa', '!s', '!wm', '!toimg', '!tovid', '!tomp3', '!tovn', '!smeme', '!menu', '19:00 - 21:00 WIB (7 PM - 9 PM)']) {
     assert.ok(sentTexts[0].text.includes(token), `!menu missing ${token}`);
   }
 
@@ -371,6 +375,7 @@ test('Sticko 4K 16:9 WebP banner loads, caches, and attaches cleanly to !menu an
   const sentImages = [];
   const sentTexts = [];
   const router = createCommandRouter({
+    now: () => Date.UTC(2026, 0, 1, 13, 0, 0), // 20:00 WIB
     sender: {
       async sendImage(_sock, jid, payload) {
         sentImages.push({ jid, payload });
@@ -465,6 +470,7 @@ test('end-to-end execution of ALL commands via real MediaSender & Baileys MEDIA_
 
     const router = createCommandRouter({
       sender,
+      now: () => Date.UTC(2026, 0, 1, 13, 0, 0), // 20:00 WIB
       getBotStatus: () => ({ connected: true, botNumber: '6285165569106' }),
       downloadMedia: async (targetMsg) => {
         const buf = mediaMap.get(targetMsg.key.id);
@@ -603,4 +609,77 @@ test('convertVideoToAnimatedWebpBuffer preserves native 30 FPS smoothness under 
   } finally {
     await cleanupDir(workDir);
   }
+});
+
+test('operating hours (19:00-21:00 WIB) auto-reply outside active hours without downloading media', async () => {
+  // Boundary checks (WIB = UTC+7)
+  assert.equal(getOperatingScheduleStatus(Date.UTC(2026, 0, 1, 11, 59, 0)).isActive, false); // 18:59 WIB
+  assert.equal(getOperatingScheduleStatus(Date.UTC(2026, 0, 1, 12, 0, 0)).isActive, true);   // 19:00 WIB
+  assert.equal(getOperatingScheduleStatus(Date.UTC(2026, 0, 1, 13, 59, 0)).isActive, true);  // 20:59 WIB
+  assert.equal(getOperatingScheduleStatus(Date.UTC(2026, 0, 1, 14, 0, 0)).isActive, false);  // 21:00 WIB
+
+  let mockNow = Date.UTC(2026, 0, 1, 5, 30, 0); // 12:30 WIB (outside active hours)
+  let downloadCalls = 0;
+  const sentTexts = [];
+  const router = createCommandRouter({
+    now: () => mockNow,
+    sender: {
+      async sendText(_sock, jid, text) {
+        sentTexts.push({ jid, text });
+      },
+    },
+    downloadMedia: async () => {
+      downloadCalls++;
+      return Buffer.alloc(16);
+    },
+  });
+
+  // 1. !menu outside active hours triggers clean emoji-free off-hours auto-reply
+  const res1 = await router.handleMessage({
+    sock: {},
+    msg: { key: { remoteJid: '628777@s.whatsapp.net', id: 'OH1', fromMe: false }, message: { conversation: '!menu' } },
+    replyJid: '628777@s.whatsapp.net',
+    rawRemoteJid: '628777@s.whatsapp.net',
+  });
+  assert.equal(res1, false);
+  assert.equal(sentTexts.length, 1);
+  assert.ok(sentTexts[0].text.includes('DI LUAR JAM AKTIF'));
+  assert.ok(sentTexts[0].text.includes('19:00 - 21:00 WIB (7 PM - 9 PM)'));
+  assert.ok(sentTexts[0].text.includes('12:30 WIB'));
+  assert.equal(/\p{Extended_Pictographic}/u.test(sentTexts[0].text), false);
+
+  // 2. Immediate follow-up !sa inside cooldown is suppressed and NEVER downloads media
+  const res2 = await router.handleMessage({
+    sock: {},
+    msg: { key: { remoteJid: '628777@s.whatsapp.net', id: 'OH2', fromMe: false }, message: { videoMessage: { caption: '!sa', seconds: 3 } } },
+    replyJid: '628777@s.whatsapp.net',
+    rawRemoteJid: '628777@s.whatsapp.net',
+  });
+  assert.equal(res2, false);
+  assert.equal(downloadCalls, 0);
+  assert.equal(sentTexts.length, 1);
+
+  // 3. After cooldown elapses (61s), off-hours auto-reply triggers again cleanly
+  mockNow += 61_000;
+  await router.handleMessage({
+    sock: {},
+    msg: { key: { remoteJid: '628777@s.whatsapp.net', id: 'OH3', fromMe: false }, message: { conversation: '!status' } },
+    replyJid: '628777@s.whatsapp.net',
+    rawRemoteJid: '628777@s.whatsapp.net',
+  });
+  assert.equal(sentTexts.length, 2);
+
+  // 4. Plain chat without `!` outside active hours is still ignored
+  await router.handleMessage({
+    sock: {},
+    msg: { key: { remoteJid: '628888@s.whatsapp.net', id: 'OH4', fromMe: false }, message: { conversation: 'halo' } },
+    replyJid: '628888@s.whatsapp.net',
+    rawRemoteJid: '628888@s.whatsapp.net',
+  });
+  assert.equal(sentTexts.length, 2);
+
+  // Direct helper check
+  const sampleReply = buildOffHoursAutoReply(Date.UTC(2026, 0, 1, 14, 15, 0));
+  assert.ok(sampleReply.includes('21:15 WIB'));
+  assert.equal(/\p{Extended_Pictographic}/u.test(sampleReply), false);
 });

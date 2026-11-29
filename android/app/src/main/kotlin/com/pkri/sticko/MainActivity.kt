@@ -1298,8 +1298,8 @@ class MainActivity : FlutterActivity() {
                 ?.toIntOrNull() ?: 0
             val orientedW = if (rotation == 90 || rotation == 270) rawHeight else rawWidth
             val orientedH = if (rotation == 90 || rotation == 270) rawWidth else rawHeight
-            // Match Dart StickerImageProcessor.targetInnerBox (480px) so frames are never upscaled & blurred
-            val maxDim = 480
+            // Match 512px sticker canvas so frames stay crisp without upscaling blur
+            val maxDim = 512
             val scale = minOf(
                 maxDim.toFloat() / orientedW.coerceAtLeast(1),
                 maxDim.toFloat() / orientedH.coerceAtLeast(1),

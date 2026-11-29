@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -8,6 +9,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:sticker_flutter/services/app_permission_service.dart';
 import 'package:sticker_flutter/services/audio_sticker_bot_service.dart';
+import 'package:sticker_flutter/services/processing_eta_estimator.dart';
 import 'package:sticker_flutter/services/sticker_image_processor.dart';
 import 'package:sticker_flutter/services/sticker_pack_manager.dart';
 import 'package:sticker_flutter/services/whatsapp_stickers_service.dart';
@@ -53,7 +55,9 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
   int _quarterTurns = 0;
   bool _isFlipped = false;
   double _currentScale = 1.0;
+  double _contentAutoFitScale = 1.0;
   double _contentAutoFillScale = 1.0;
+  bool _hasExplicitCropSelection = false;
   bool _showTextEditor = false;
   bool _hasBlackStroke = true;
 
@@ -63,7 +67,13 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
   bool _hasNewPickedAudio = false;
   int? _pendingDurationMs;
   String? _processingMessage;
+  String? _processingStage;
   Directory? _tempVideoWorkDir;
+
+  // Real-time ETA estimation & periodic countdown ticker
+  final ProcessingEtaEstimator _etaEstimator = ProcessingEtaEstimator();
+  Timer? _etaTimer;
+  ProcessingEtaSnapshot? _etaSnapshot;
 
   // Multi-selection (group) mode
   final List<Uint8List> _multiSelectedBytes = [];
@@ -116,8 +126,10 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
         );
         _pendingDurationMs = widget.editingSticker!.durationMs;
         if (_selectedImageBytes != null) {
-          _contentAutoFillScale =
-              StickerImageProcessor.computeContentFillScale(_selectedImageBytes!);
+          final metrics =
+              StickerImageProcessor.computeContentScaleMetrics(_selectedImageBytes!);
+          _contentAutoFitScale = metrics.fitScale;
+          _contentAutoFillScale = metrics.fillScale;
         }
       }
     }
@@ -125,6 +137,9 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
 
   @override
   void dispose() {
+    _etaTimer?.cancel();
+    _etaTimer = null;
+    _etaEstimator.stop();
     WhatsAppStickersService.stopStickerAudio();
     final tempDir = _tempVideoWorkDir;
     _tempVideoWorkDir = null;
@@ -173,12 +188,29 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
     });
   }
 
+  void _selectAudioCropMode(_CropMode mode) {
+    setState(() {
+      _cropMode = mode;
+      _hasExplicitCropSelection = true;
+      _currentScale = 1.0;
+      _transformationController.value = Matrix4.identity();
+    });
+  }
+
+  double get _activeAudioModeBaseScale {
+    if (_cropMode == _CropMode.fit) {
+      return _hasExplicitCropSelection ? _contentAutoFitScale : 1.0;
+    }
+    return _contentAutoFillScale;
+  }
+
   void _resetTransform() {
     setState(() {
       _currentScale = 1.0;
       _quarterTurns = 0;
       _isFlipped = false;
       _cropMode = _CropMode.fit;
+      _hasExplicitCropSelection = false;
       _transformationController.value = Matrix4.identity();
     });
   }
@@ -188,6 +220,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
     _quarterTurns = 0;
     _isFlipped = false;
     _currentScale = 1.0;
+    _hasExplicitCropSelection = false;
     _transformationController.value = Matrix4.identity();
     _topTextController.clear();
     _bottomTextController.clear();
@@ -212,6 +245,106 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
 
   bool get _isPackAnyAnimated => _isPackAnimated || _isPackVideoAudio;
 
+  Color get _processingAccentColor {
+    if (_isPackVideoAudio || _isAudioStickerMode) {
+      return const Color(0xFFF09A06);
+    }
+    if (_isPackAnimated || _isAnimatedSticker) {
+      return const Color(0xFF00A884);
+    }
+    return const Color(0xFF25D366);
+  }
+
+  void _startProcessingEta({
+    required StickerProcessingKind kind,
+    int itemCount = 1,
+    int totalBytes = 0,
+    bool isAnimatedBatch = false,
+    String? initialStage,
+    String? message,
+    bool showFullModalView = false,
+  }) {
+    _etaTimer?.cancel();
+    _etaEstimator.start(
+      kind: kind,
+      itemCount: itemCount,
+      totalBytes: totalBytes,
+      isAnimatedBatch: isAnimatedBatch,
+      initialStage: initialStage,
+    );
+    final initialSnap = _etaEstimator.snapshot();
+    setState(() {
+      _isProcessing = true;
+      _processingMessage = showFullModalView ? message : null;
+      _processingStage = initialStage;
+      _processingCurrent = itemCount > 1 ? 1 : 0;
+      _processingTotal = itemCount;
+      _etaSnapshot = initialSnap;
+    });
+    _etaTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (!mounted || !_isProcessing) return;
+      setState(() {
+        _etaSnapshot = _etaEstimator.snapshot();
+      });
+    });
+  }
+
+  void _updateProcessingEta(
+    double progress, {
+    String? stage,
+    int? current,
+    int? total,
+    String? message,
+  }) {
+    _etaEstimator.reportProgress(progress, stageLabel: stage);
+    if (!mounted || !_isProcessing) return;
+    setState(() {
+      _etaSnapshot = _etaEstimator.snapshot();
+      if (stage != null) _processingStage = stage;
+      if (current != null) _processingCurrent = current;
+      if (total != null) _processingTotal = total;
+      if (message != null && _processingMessage != null) {
+        _processingMessage = message;
+      }
+    });
+  }
+
+  void _stopProcessingEta({bool completed = false}) {
+    final wasActive = _isProcessing || _etaTimer != null || _etaSnapshot != null;
+    _etaTimer?.cancel();
+    _etaTimer = null;
+    if (completed) {
+      _etaEstimator.complete();
+    } else {
+      _etaEstimator.stop();
+    }
+    if (!mounted || !wasActive) return;
+    setState(() {
+      _isProcessing = false;
+      _processingMessage = null;
+      _processingStage = null;
+      _etaSnapshot = null;
+      _processingCurrent = 0;
+      _processingTotal = 0;
+    });
+  }
+
+  int _estimatePlatformFilesBytes(List<PlatformFile> files) {
+    int total = 0;
+    for (final f in files) {
+      final path = f.path;
+      if (path != null && path.isNotEmpty) {
+        try {
+          final file = File(path);
+          if (file.existsSync()) {
+            total += file.lengthSync();
+          }
+        } catch (_) {}
+      }
+    }
+    return total;
+  }
+
   Future<Directory> _ensureTempVideoWorkDir() async {
     if (_tempVideoWorkDir != null && _tempVideoWorkDir!.existsSync()) {
       return _tempVideoWorkDir!;
@@ -227,7 +360,10 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
     int tooLongCount,
     int invalidCount,
     String? firstSpecificError,
-  })> _processPickedVideoFiles(List<PlatformFile> files) async {
+  })> _processPickedVideoFiles(
+    List<PlatformFile> files, {
+    void Function(double progress, int current, int total, String? stage)? onProgress,
+  }) async {
     final results = <ProcessedVideoAudioStickerResult>[];
     int noAudioCount = 0;
     int tooLongCount = 0;
@@ -235,11 +371,20 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
     String? firstSpecificError;
 
     final workDir = await _ensureTempVideoWorkDir();
+    final total = files.length;
 
-    for (int i = 0; i < files.length; i++) {
+    for (int i = 0; i < total; i++) {
       final file = files[i];
       String? resolvedPath = file.path;
       File? fallbackInputFile;
+      onProgress?.call(
+        i / total,
+        i + 1,
+        total,
+        total == 1
+            ? 'Mengekstrak frame & trek audio video...'
+            : 'Memproses video ${i + 1} dari $total...',
+      );
 
       try {
         if (resolvedPath == null || resolvedPath.isEmpty || !File(resolvedPath).existsSync()) {
@@ -258,8 +403,12 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
           videoPath: resolvedPath,
           tempOutputDirPath: workDir.path,
           maxDurationMs: 10000,
+          onProgress: onProgress == null
+              ? null
+              : (p, stage) => onProgress((i + p) / total, i + 1, total, stage),
         );
         results.add(processed);
+        onProgress?.call((i + 1) / total, i + 1, total, null);
       } on VideoNoAudioException catch (e) {
         noAudioCount++;
         firstSpecificError ??= e.message;
@@ -324,14 +473,32 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
       );
       if (files.isEmpty || !mounted) return;
 
-      setState(() {
-        _isProcessing = true;
-        _processingMessage = files.length == 1
+      final totalBytes = _estimatePlatformFilesBytes(files);
+      _startProcessingEta(
+        kind: StickerProcessingKind.audioVideoSticker,
+        itemCount: files.length,
+        totalBytes: totalBytes,
+        initialStage: 'Mengekstrak frame & trek audio video...',
+        message: files.length == 1
             ? 'Memproses video & mengekstrak suara (maks 10 detik)...'
-            : 'Memproses ${files.length} berkas video bersuara...';
-      });
+            : 'Memproses ${files.length} berkas video bersuara...',
+        showFullModalView: true,
+      );
 
-      final batch = await _processPickedVideoFiles(files);
+      final batch = await _processPickedVideoFiles(
+        files,
+        onProgress: (progress, current, total, stage) {
+          _updateProcessingEta(
+            progress,
+            stage: stage,
+            current: current,
+            total: total,
+            message: total > 1
+                ? 'Memproses video bersuara ($current dari $total)...'
+                : null,
+          );
+        },
+      );
       if (!mounted) return;
 
       if (batch.results.isEmpty) {
@@ -354,8 +521,10 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
           final item = batch.results.first;
           _resetEditState();
           _selectedImageBytes = item.webpBytes;
-          _contentAutoFillScale =
-              StickerImageProcessor.computeContentFillScale(item.webpBytes);
+          final metrics =
+              StickerImageProcessor.computeContentScaleMetrics(item.webpBytes);
+          _contentAutoFitScale = metrics.fitScale;
+          _contentAutoFillScale = metrics.fillScale;
           _isAnimatedSticker = true;
           _pendingAudioFilePath = item.tempAudioFilePath;
           _hasNewPickedAudio = true;
@@ -398,12 +567,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
         );
       }
     } finally {
-      if (mounted) {
-        setState(() {
-          _isProcessing = false;
-          _processingMessage = null;
-        });
-      }
+      _stopProcessingEta(completed: true);
     }
   }
 
@@ -446,13 +610,23 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
         });
       } else {
         // Multi-image selection
-        setState(() {
-          _isProcessing = true;
-          _processingMessage = 'Memproses ${files.length} foto...';
-        });
+        _startProcessingEta(
+          kind: StickerProcessingKind.staticSticker,
+          itemCount: files.length,
+          initialStage: 'Membaca foto dari galeri...',
+          message: 'Memproses ${files.length} foto...',
+          showFullModalView: true,
+        );
         final newBytesList = <Uint8List>[];
-        for (final file in files) {
+        for (int i = 0; i < files.length; i++) {
+          final file = files[i];
           newBytesList.add(await file.readAsBytes());
+          _updateProcessingEta(
+            (i + 1) / files.length,
+            current: i + 1,
+            total: files.length,
+            stage: 'Memuat foto ${i + 1} dari ${files.length}...',
+          );
         }
         if (!mounted) return;
         setState(() {
@@ -471,11 +645,8 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
         );
       }
     } finally {
-      if (mounted && _isProcessing) {
-        setState(() {
-          _isProcessing = false;
-          _processingMessage = null;
-        });
+      if (_isProcessing) {
+        _stopProcessingEta(completed: true);
       }
     }
   }
@@ -486,13 +657,26 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
     int nonGifCount,
     int disguisedWebpCount,
     int singleFrameCount,
-  })> _processPickedGifFiles(List<PlatformFile> files) async {
+  })> _processPickedGifFiles(
+    List<PlatformFile> files, {
+    void Function(double progress, int current, int total, String? stage)? onProgress,
+  }) async {
     final webpList = <Uint8List>[];
     int nonGifCount = 0;
     int disguisedWebpCount = 0;
     int singleFrameCount = 0;
+    final total = files.length;
 
-    for (final file in files) {
+    for (int i = 0; i < total; i++) {
+      final file = files[i];
+      onProgress?.call(
+        i / total,
+        i + 1,
+        total,
+        total == 1
+            ? 'Membaca frame animasi .gif...'
+            : 'Memproses animasi .gif ${i + 1} dari $total...',
+      );
       final bytes = await file.readAsBytes();
       if (!StickerImageProcessor.isAnimatedGif(bytes)) {
         if (StickerImageProcessor.isWebpFormat(bytes)) {
@@ -505,8 +689,12 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
         final processed = await StickerImageProcessor.processGifToStickerWebp(
           gifBytes: bytes,
           maxDurationMs: 10000,
+          onProgress: onProgress == null
+              ? null
+              : (p, stage) => onProgress((i + p) / total, i + 1, total, stage),
         );
         webpList.add(processed.webpBytes);
+        onProgress?.call((i + 1) / total, i + 1, total, null);
       } on SingleFrameGifException {
         singleFrameCount++;
       }
@@ -552,14 +740,32 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
       );
       if (files.isEmpty || !mounted) return;
 
-      setState(() {
-        _isProcessing = true;
-        _processingMessage = files.length == 1
+      final totalBytes = _estimatePlatformFilesBytes(files);
+      _startProcessingEta(
+        kind: StickerProcessingKind.gifSticker,
+        itemCount: files.length,
+        totalBytes: totalBytes,
+        initialStage: 'Membaca frame animasi .gif...',
+        message: files.length == 1
             ? 'Memproses animasi .gif (maks 10 detik)...'
-            : 'Memproses ${files.length} berkas animasi .gif...';
-      });
+            : 'Memproses ${files.length} berkas animasi .gif...',
+        showFullModalView: true,
+      );
 
-      final result = await _processPickedGifFiles(files);
+      final result = await _processPickedGifFiles(
+        files,
+        onProgress: (progress, current, total, stage) {
+          _updateProcessingEta(
+            progress,
+            stage: stage,
+            current: current,
+            total: total,
+            message: total > 1
+                ? 'Memproses animasi .gif ($current dari $total)...'
+                : null,
+          );
+        },
+      );
       if (!mounted) return;
 
       if (result.webpList.isEmpty) {
@@ -607,12 +813,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
         );
       }
     } finally {
-      if (mounted) {
-        setState(() {
-          _isProcessing = false;
-          _processingMessage = null;
-        });
-      }
+      _stopProcessingEta(completed: true);
     }
   }
 
@@ -634,12 +835,30 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
         );
         if (files.isEmpty || !mounted) return;
 
-        setState(() {
-          _isProcessing = true;
-          _processingMessage = 'Memproses video bersuara tambahan...';
-        });
+        final totalBytes = _estimatePlatformFilesBytes(files);
+        _startProcessingEta(
+          kind: StickerProcessingKind.audioVideoSticker,
+          itemCount: files.length,
+          totalBytes: totalBytes,
+          initialStage: 'Mengekstrak frame & trek audio video...',
+          message: 'Memproses video bersuara tambahan...',
+          showFullModalView: true,
+        );
 
-        final batch = await _processPickedVideoFiles(files);
+        final batch = await _processPickedVideoFiles(
+          files,
+          onProgress: (progress, current, total, stage) {
+            _updateProcessingEta(
+              progress,
+              stage: stage,
+              current: current,
+              total: total,
+              message: total > 1
+                  ? 'Memproses video tambahan ($current dari $total)...'
+                  : null,
+            );
+          },
+        );
         if (!mounted) return;
 
         if (batch.results.isEmpty) {
@@ -683,12 +902,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
           );
         }
       } finally {
-        if (mounted) {
-          setState(() {
-            _isProcessing = false;
-            _processingMessage = null;
-          });
-        }
+        _stopProcessingEta(completed: true);
       }
       return;
     }
@@ -700,12 +914,30 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
         );
         if (files.isEmpty || !mounted) return;
 
-        setState(() {
-          _isProcessing = true;
-          _processingMessage = 'Memproses berkas .gif tambahan...';
-        });
+        final totalBytes = _estimatePlatformFilesBytes(files);
+        _startProcessingEta(
+          kind: StickerProcessingKind.gifSticker,
+          itemCount: files.length,
+          totalBytes: totalBytes,
+          initialStage: 'Membaca frame animasi .gif...',
+          message: 'Memproses berkas .gif tambahan...',
+          showFullModalView: true,
+        );
 
-        final result = await _processPickedGifFiles(files);
+        final result = await _processPickedGifFiles(
+          files,
+          onProgress: (progress, current, total, stage) {
+            _updateProcessingEta(
+              progress,
+              stage: stage,
+              current: current,
+              total: total,
+              message: total > 1
+                  ? 'Memproses .gif tambahan ($current dari $total)...'
+                  : null,
+            );
+          },
+        );
         if (!mounted) return;
 
         if (result.webpList.isEmpty) {
@@ -742,12 +974,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
           );
         }
       } finally {
-        if (mounted) {
-          setState(() {
-            _isProcessing = false;
-            _processingMessage = null;
-          });
-        }
+        _stopProcessingEta(completed: true);
       }
       return;
     }
@@ -759,14 +986,23 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
       final files = await StickerImageProcessor.pickMultiImage(limit: availableSlots);
       if (files.isEmpty || !mounted) return;
 
-      setState(() {
-        _isProcessing = true;
-        _processingMessage = 'Memproses foto tambahan...';
-      });
+      _startProcessingEta(
+        kind: StickerProcessingKind.staticSticker,
+        itemCount: files.length,
+        initialStage: 'Membaca foto tambahan...',
+        message: 'Memproses foto tambahan...',
+        showFullModalView: true,
+      );
 
       final newBytesList = <Uint8List>[];
-      for (final file in files) {
-        newBytesList.add(await file.readAsBytes());
+      for (int i = 0; i < files.length; i++) {
+        newBytesList.add(await files[i].readAsBytes());
+        _updateProcessingEta(
+          (i + 1) / files.length,
+          current: i + 1,
+          total: files.length,
+          stage: 'Memuat foto tambahan ${i + 1} dari ${files.length}...',
+        );
       }
       if (!mounted) return;
 
@@ -782,12 +1018,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
         );
       }
     } finally {
-      if (mounted) {
-        setState(() {
-          _isProcessing = false;
-          _processingMessage = null;
-        });
-      }
+      _stopProcessingEta(completed: true);
     }
   }
 
@@ -849,6 +1080,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
 
   bool get _hasUserEdits =>
       _cropMode != _CropMode.fit ||
+      (_hasExplicitCropSelection && (_activeAudioModeBaseScale - 1.0).abs() > 0.01) ||
       _quarterTurns != 0 ||
       _isFlipped ||
       (_currentScale - 1.0).abs() > 0.01 ||
@@ -860,7 +1092,9 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
       _pendingAudioFilePath != null ||
       (widget.editingSticker?.hasAudio ?? false);
 
-  Future<Uint8List?> _renderEditedStickerBytes() async {
+  Future<Uint8List?> _renderEditedStickerBytes({
+    void Function(double progress, String? stage)? onProgress,
+  }) async {
     if (_selectedImageBytes == null) return null;
     if (!_hasUserEdits) return _selectedImageBytes;
 
@@ -870,19 +1104,20 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
       final scale = matrix.getMaxScaleOnAxis().clamp(0.5, 3.5);
       final tx = matrix.storage[12];
       final ty = matrix.storage[13];
-      final baseScale = _cropMode == _CropMode.fit ? 1.0 : _contentAutoFillScale;
       return StickerImageProcessor.transformAnimatedStickerWebp(
         webpBytes: _selectedImageBytes!,
         userScale: scale,
         panX: tx,
         panY: ty,
         canvasSize: _canvasSize,
-        modeBaseScale: baseScale,
+        modeBaseScale: _activeAudioModeBaseScale,
         circleMask: _cropMode == _CropMode.circle,
+        onProgress: onProgress,
       );
     }
 
     try {
+      onProgress?.call(0.25, 'Merender kanvas stiker 512x512...');
       final boundary = _previewKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
       if (boundary == null) return _selectedImageBytes;
 
@@ -890,6 +1125,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
       final uiImage = await boundary.toImage(pixelRatio: pixelRatio);
       final byteData = await uiImage.toByteData(format: ui.ImageByteFormat.png);
       if (byteData == null) return _selectedImageBytes;
+      onProgress?.call(0.65, 'Mengompres stiker ke format WebP...');
 
       return byteData.buffer.asUint8List();
     } catch (e) {
@@ -901,10 +1137,28 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
   Future<void> _saveSingleSticker() async {
     if (_selectedImageBytes == null) return;
 
-    setState(() => _isProcessing = true);
+    final processingKind = (_isAnimatedSticker && _isAudioStickerMode && _hasUserEdits)
+        ? StickerProcessingKind.animatedEditTransform
+        : (_isAnimatedSticker && !StickerImageProcessor.isWebpFormat(_selectedImageBytes!))
+            ? StickerProcessingKind.gifSticker
+            : StickerProcessingKind.staticSticker;
+
+    _startProcessingEta(
+      kind: processingKind,
+      itemCount: 1,
+      totalBytes: _selectedImageBytes!.lengthInBytes,
+      initialStage: _hasUserEdits
+          ? 'Menerapkan penyesuaian stiker...'
+          : 'Mengompres & menyiapkan stiker...',
+    );
+
     try {
       await WhatsAppStickersService.stopStickerAudio();
-      final imageBytesToSave = await _renderEditedStickerBytes() ?? _selectedImageBytes!;
+      final imageBytesToSave = await _renderEditedStickerBytes(
+            onProgress: (p, stage) => _updateProcessingEta(p * 0.80, stage: stage),
+          ) ??
+          _selectedImageBytes!;
+      _updateProcessingEta(0.84, stage: 'Menyimpan stiker ke paket...');
       if (_isEditingExisting) {
         await StickerPackManager().replaceStickerInPack(
           packIdentifier: widget.packIdentifier,
@@ -916,6 +1170,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
         );
 
         if (mounted) {
+          _stopProcessingEta(completed: true);
           Navigator.of(context).pop(true);
           AppNotification.show(
             context,
@@ -933,6 +1188,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
         );
 
         if (mounted) {
+          _stopProcessingEta(completed: true);
           Navigator.of(context).pop(true);
           AppNotification.show(
             context,
@@ -952,7 +1208,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
         );
       }
     } finally {
-      if (mounted) setState(() => _isProcessing = false);
+      _stopProcessingEta();
     }
   }
 
@@ -1122,11 +1378,18 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
     if (_multiSelectedBytes.isEmpty) return;
 
     final total = _multiSelectedBytes.length;
-    setState(() {
-      _isProcessing = true;
-      _processingCurrent = 0;
-      _processingTotal = total;
-    });
+    final totalBytes =
+        _multiSelectedBytes.fold<int>(0, (sum, b) => sum + b.lengthInBytes);
+    _startProcessingEta(
+      kind: _isPackAnyAnimated
+          ? StickerProcessingKind.batchSave
+          : StickerProcessingKind.staticSticker,
+      itemCount: total,
+      totalBytes: totalBytes,
+      isAnimatedBatch: _isPackAnyAnimated,
+      initialStage:
+          'Mengompres & memproses stiker 1 dari $total (< ${_isPackAnyAnimated ? 500 : 100} KB)...',
+    );
 
     try {
       await WhatsAppStickersService.stopStickerAudio();
@@ -1139,16 +1402,20 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
         durationsMs:
             _multiSelectedDurationsMs.isNotEmpty ? _multiSelectedDurationsMs : null,
         onProgress: (current, totalCount) {
-          if (mounted) {
-            setState(() {
-              _processingCurrent = current;
-              _processingTotal = totalCount;
-            });
-          }
+          final completedFraction =
+              totalCount > 0 ? ((current - 1) / totalCount).clamp(0.0, 0.95) : 0.0;
+          _updateProcessingEta(
+            completedFraction,
+            current: current,
+            total: totalCount,
+            stage:
+                'Mengompres & memproses stiker $current dari $totalCount (< ${_isPackAnyAnimated ? 500 : 100} KB)...',
+          );
         },
       );
 
       if (mounted) {
+        _stopProcessingEta(completed: true);
         Navigator.of(context).pop(true);
         AppNotification.show(
           context,
@@ -1165,7 +1432,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
         );
       }
     } finally {
-      if (mounted) setState(() => _isProcessing = false);
+      _stopProcessingEta();
     }
   }
 
@@ -1249,37 +1516,27 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
             ),
             const SizedBox(height: 20),
 
-            // Processing Indicator
+            // Processing Indicator with Minimal Real-Time Countdown
             if (_isProcessing && _processingMessage != null) ...[
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 36.0, horizontal: 16.0),
-                child: Column(
-                  children: [
-                    const SizedBox(
-                      width: 44,
-                      height: 44,
-                      child: CircularProgressIndicator(
-                        color: Color(0xFF25D366),
-                        strokeWidth: 3,
+                padding: const EdgeInsets.symmetric(vertical: 32.0, horizontal: 16.0),
+                child: StickerProcessingEtaPanel(
+                  snapshot: _etaSnapshot ??
+                      const ProcessingEtaSnapshot(
+                        progress: 0.05,
+                        remainingSeconds: 5,
+                        elapsedSeconds: 0,
+                        isAlmostDone: false,
                       ),
-                    ),
-                    const SizedBox(height: 20),
-                    Text(
-                      _processingMessage!,
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _isPackVideoAudio
+                  title: _processingMessage!,
+                  subtitle: _processingStage ??
+                      (_isPackVideoAudio
                           ? 'Sedang mengekstrak animasi & trek audio video (durasi maks 10s, WebP 512x512, ukuran < 500 KB).'
                           : (_isPackAnimated
                               ? 'Sedang mengoptimalkan animasi .gif agar memenuhi standar WhatsApp (durasi maks 10s, WebP 512x512, ukuran < 500 KB).'
-                              : 'Sedang mengoptimalkan stiker agar memenuhi standar WhatsApp (WebP 512x512, ukuran < 100 KB).'),
-                      style: const TextStyle(color: Colors.grey, fontSize: 12),
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
+                              : 'Sedang mengoptimalkan stiker agar memenuhi standar WhatsApp (WebP 512x512, ukuran < 100 KB).')),
+                  accentColor: _processingAccentColor,
+                  compact: false,
                 ),
               ),
             ]
@@ -1339,12 +1596,15 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    // Outer Canvas with Checkerboard Background
+                    // Outer Canvas with Checkerboard Background (border in foregroundDecoration keeps inner viewport exact _canvasSize)
                     Container(
                       width: _canvasSize,
                       height: _canvasSize,
                       decoration: BoxDecoration(
                         color: Colors.transparent,
+                        borderRadius: BorderRadius.circular(_cropMode == _CropMode.circle ? _canvasSize / 2 : 18),
+                      ),
+                      foregroundDecoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(_cropMode == _CropMode.circle ? _canvasSize / 2 : 18),
                         border: Border.all(
                           color: _isAnimatedSticker ? const Color(0xFF00A884) : const Color(0xFF25D366),
@@ -1399,9 +1659,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
                                         width: _canvasSize,
                                         height: _canvasSize,
                                         child: Transform.scale(
-                                          scale: _cropMode == _CropMode.fit
-                                              ? 1.0
-                                              : _contentAutoFillScale,
+                                          scale: _activeAudioModeBaseScale,
                                           child: RepaintBoundary(
                                             child: Image.memory(
                                               _selectedImageBytes!,
@@ -1618,16 +1876,25 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
                                   _selectedImageBytes == null) {
                                 return;
                               }
-                              setState(() => _isProcessing = true);
+                              _startProcessingEta(
+                                kind: _hasUserEdits
+                                    ? StickerProcessingKind.animatedEditTransform
+                                    : StickerProcessingKind.staticSticker,
+                                itemCount: 1,
+                                totalBytes: _selectedImageBytes!.lengthInBytes,
+                                initialStage: _hasUserEdits
+                                    ? 'Menyesuaikan bingkai stiker audio untuk Bot WA...'
+                                    : 'Menyiapkan stiker audio untuk Bot WA...',
+                              );
                               late final Uint8List renderedWebp;
                               try {
-                                renderedWebp =
-                                    await _renderEditedStickerBytes() ??
-                                        _selectedImageBytes!;
+                                renderedWebp = await _renderEditedStickerBytes(
+                                      onProgress: (p, stage) =>
+                                          _updateProcessingEta(p, stage: stage),
+                                    ) ??
+                                    _selectedImageBytes!;
                               } finally {
-                                if (mounted) {
-                                  setState(() => _isProcessing = false);
-                                }
+                                _stopProcessingEta(completed: true);
                               }
                               final dotIdx = _pendingAudioFilePath!.lastIndexOf('.');
                               final ext = (dotIdx != -1 &&
@@ -1708,7 +1975,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
                           icon: Icons.fit_screen_rounded,
                           label: 'Fit',
                           isActive: _cropMode == _CropMode.fit,
-                          onTap: () => setState(() => _cropMode = _CropMode.fit),
+                          onTap: () => _selectAudioCropMode(_CropMode.fit),
                         ),
                       ),
                       Expanded(
@@ -1716,7 +1983,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
                           icon: Icons.crop_free_rounded,
                           label: 'Penuh',
                           isActive: _cropMode == _CropMode.fill,
-                          onTap: () => setState(() => _cropMode = _CropMode.fill),
+                          onTap: () => _selectAudioCropMode(_CropMode.fill),
                         ),
                       ),
                       Expanded(
@@ -1724,7 +1991,7 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
                           icon: Icons.circle_outlined,
                           label: 'Bulat',
                           isActive: _cropMode == _CropMode.circle,
-                          onTap: () => setState(() => _cropMode = _CropMode.circle),
+                          onTap: () => _selectAudioCropMode(_CropMode.circle),
                         ),
                       ),
                       Expanded(
@@ -2082,7 +2349,19 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
 
               // Emoji Chips
               _buildEmojiChips(),
-              const SizedBox(height: 22),
+              const SizedBox(height: 18),
+
+              // Real-time ETA Countdown for Single Sticker Save / Edit
+              if (_isProcessing && _etaSnapshot != null) ...[
+                Center(
+                  child: StickerProcessingEtaPanel(
+                    snapshot: _etaSnapshot!,
+                    accentColor: _processingAccentColor,
+                    compact: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
 
               // Save Single Button (or Info + Save Changes when editing existing sticker)
               if (_isEditingExisting)
@@ -2347,15 +2626,15 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
               _buildEmojiChips(),
               const SizedBox(height: 16),
 
-              // Processing indicator if running
+              // Processing indicator with Minimal Real-Time Countdown if running
               if (_isProcessing) ...[
                 ClipRRect(
                   borderRadius: BorderRadius.circular(4),
                   child: LinearProgressIndicator(
                     value: _processingTotal > 0 ? (_processingCurrent / _processingTotal) : null,
-                    minHeight: 6,
+                    minHeight: 5,
                     backgroundColor: Colors.black12,
-                    valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF25D366)),
+                    valueColor: AlwaysStoppedAnimation<Color>(_processingAccentColor),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -2364,6 +2643,16 @@ class _AddStickerSheetState extends State<AddStickerSheet> {
                   style: const TextStyle(fontSize: 12, color: Colors.grey),
                   textAlign: TextAlign.center,
                 ),
+                if (_etaSnapshot != null) ...[
+                  const SizedBox(height: 10),
+                  Center(
+                    child: StickerProcessingEtaPanel(
+                      snapshot: _etaSnapshot!,
+                      accentColor: _processingAccentColor,
+                      compact: true,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 14),
               ],
 
@@ -2707,4 +2996,141 @@ class _CheckerboardPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
+
+/// Clean, minimalist real-time ETA countdown display for sticker processing modals
+/// (supports Static, GIF, and Video Audio).
+class StickerProcessingEtaPanel extends StatelessWidget {
+  final ProcessingEtaSnapshot snapshot;
+  final String? title;
+  final String? subtitle;
+  final Color accentColor;
+  final bool compact;
+
+  const StickerProcessingEtaPanel({
+    super.key,
+    required this.snapshot,
+    this.title,
+    this.subtitle,
+    this.accentColor = const Color(0xFF25D366),
+    this.compact = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final mutedColor = isDark ? Colors.grey[400] : Colors.grey[600];
+    final timePill = _buildTimePill(isDark, mutedColor);
+
+    if (compact) {
+      return timePill;
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: 42,
+          height: 42,
+          child: CircularProgressIndicator(
+            color: accentColor,
+            strokeWidth: 3,
+          ),
+        ),
+        if (title != null && title!.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          Text(
+            title!,
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+            textAlign: TextAlign.center,
+          ),
+        ],
+        if (subtitle != null && subtitle!.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            subtitle!,
+            style: TextStyle(color: mutedColor, fontSize: 12),
+            textAlign: TextAlign.center,
+          ),
+        ],
+        const SizedBox(height: 16),
+        timePill,
+      ],
+    );
+  }
+
+  Widget _buildTimePill(bool isDark, Color? mutedColor) {
+    final pillBg = isDark
+        ? Colors.white.withAlpha(12)
+        : Colors.black.withAlpha(8);
+    final pillBorder = isDark
+        ? Colors.white.withAlpha(24)
+        : Colors.black.withAlpha(18);
+    final isAlmostDone = snapshot.isAlmostDone || snapshot.remainingSeconds <= 0;
+
+    return Container(
+      key: const Key('processing_eta_card'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      decoration: BoxDecoration(
+        color: pillBg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: pillBorder, width: 1),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.schedule_rounded,
+            size: 15,
+            color: accentColor,
+          ),
+          const SizedBox(width: 7),
+          Flexible(
+            child: isAlmostDone
+                ? Text(
+                    'Hampir selesai',
+                    key: const Key('processing_eta_clock_text'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
+                  )
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        snapshot.countdownClock,
+                        key: const Key('processing_eta_clock_text'),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.4,
+                          color: isDark ? Colors.white : Colors.black87,
+                          fontFeatures: const [ui.FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          'tersisa',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: mutedColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 
