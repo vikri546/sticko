@@ -86,23 +86,38 @@ class AppVersionRelease {
 /// Service that handles app version comparison, remote check, status bar notifications,
 /// and automatic APK download & installation.
 class AppUpdateService {
-  static const String defaultCurrentVersion = '1.0.8+9';
-  static const String defaultReleaseTag = 'sticko-6';
+  static const String defaultCurrentVersion = '1.0.9+10';
+  static const String defaultReleaseTag = 'sticko-7';
   static const List<String> defaultChangelog = [
-    'Fitur: Pembuatan paket Stiker Video Audio (MP4 bersuara maks. 10 detik) dengan pemutar suara langsung',
-    'Fitur: Pengiriman Stiker Audio otomatis ke chat WhatsApp melalui integrasi Chatbot resmi Sticko',
-    'Fitur: Editor Crop (Fit, Penuh, Bulat) dan Zoom interaktif khusus Stiker Audio',
-    'Perbaikan: Dukungan cadangan & pemulihan (ZIP) penuh untuk paket Stiker Video Audio',
-    'Perbaikan: Optimalisasi kompresi animasi WebP dan validasi koneksi server Stiker Audio',
+    'Fitur: Koleksi stiker bawaan developer ke-2 (Stiker-Anime-1 oleh pkri, 30 stiker) di halaman Explore',
+    'Fitur: Modal konfirmasi informasi ekspor tanpa suara saat menambahkan koleksi Stiker Video Audio ke WhatsApp',
+    'Fitur: Pembaruan Chatbot WhatsApp Sticko — Stiker & Media Studio (!menu, !sa, !s, !wm, !toimg, !tovid, !tomp3, !tovn, !smeme) dengan banner 4K 16:9',
+    'Perbaikan: Stabilitas pengiriman & pemutaran Stiker Audio WhatsApp melalui unggahan media atomik dan sinkronisasi sesi otomatis',
+    'Perbaikan: Kerapian tata letak dialog, badge header koleksi, serta validasi lintas perintah pada Chatbot Sticko',
   ];
 
   /// Complete chronological release history across Sticko APK versions.
   static const List<AppVersionRelease> defaultVersionHistory = [
     AppVersionRelease(
+      version: '1.0.9+10',
+      releaseTag: 'sticko-7',
+      releaseDate: '29 Nov 2026',
+      isLatest: true,
+      features: [
+        'Koleksi stiker bawaan developer ke-2 (Stiker-Anime-1 oleh pkri, 30 stiker) langsung hadir di halaman Explore',
+        'Modal konfirmasi informasi ekspor tanpa suara saat menambahkan koleksi Stiker Video Audio ke WhatsApp',
+        'Pembaruan Chatbot WhatsApp Sticko — Stiker & Media Studio (!menu, !sa, !s, !wm, !toimg, !tovid, !tomp3, !tovn, !smeme) dengan tampilan bersih tanpa emoji & banner 4K 16:9',
+      ],
+      bugFixes: [
+        'Peningkatan stabilitas pengiriman & pemutaran Stiker Audio WhatsApp melalui unggahan media atomik serta sinkronisasi sesi otomatis',
+        'Perbaikan tata letak dialog, badge header detail koleksi, dan keandalan rute unggah perintah Chatbot Sticko',
+      ],
+    ),
+    AppVersionRelease(
       version: '1.0.8+9',
       releaseTag: 'sticko-6',
       releaseDate: '27 Nov 2026',
-      isLatest: true,
+      isLatest: false,
       features: [
         'Pembuatan paket Stiker Video Audio (MP4 bersuara maks. 10 detik) lengkap dengan pratinjau suara',
         'Integrasi Chatbot resmi Sticko untuk mengirim Stiker Audio langsung ke chat WhatsApp',
@@ -211,7 +226,7 @@ class AppUpdateService {
   static const String defaultUpdateCheckUrl =
       'https://raw.githubusercontent.com/vikri546/sticko/main/version.json';
   static const String defaultDirectApkUrl =
-      'https://github.com/vikri546/sticko/releases/download/sticko-6/sticko-app-1.0.8.apk';
+      'https://github.com/vikri546/sticko/releases/download/sticko-7/sticko-app-1.0.9.apk';
 
   static bool _isDialogShowing = false;
 

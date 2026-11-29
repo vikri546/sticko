@@ -429,6 +429,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Riwayat Pembaruan'), findsOneWidget);
+      expect(find.text('Versi 1.0.9+10'), findsOneWidget);
+      expect(find.text('Dirilis: 29 Nov 2026'), findsOneWidget);
       expect(find.text('Versi 1.0.8+9'), findsOneWidget);
       expect(find.text('Dirilis: 27 Nov 2026'), findsOneWidget);
       expect(find.text('Versi 1.0.7+8'), findsOneWidget);
@@ -444,25 +446,26 @@ void main() {
       // Verify "Rincian Semua Versi" is removed
       expect(find.text('Rincian Semua Versi'), findsNothing);
 
-      // Latest version (1.0.8+9) is expanded by default, showing features & bug fixes
+      // Latest version (1.0.9+10) is expanded by default, showing features & bug fixes
       expect(
-        find.byKey(const ValueKey('version_details_1.0.8+9')),
+        find.byKey(const ValueKey('version_details_1.0.9+10')),
         findsOneWidget,
       );
-      expect(find.textContaining('Stiker Video Audio'), findsWidgets);
+      expect(find.textContaining('Stiker-Anime-1'), findsWidgets);
       expect(
         find.byKey(const ValueKey('version_details_1.0.4+5')),
         findsNothing,
       );
 
-      // Tap dropdown ("Lihat") on 1.0.4+5 while 1.0.8+9 is shown:
-      // 1.0.8+9 should automatically hide, and 1.0.4+5 should show
-      await tester.tap(
-        find.byKey(const ValueKey('version_dropdown_1.0.4+5')),
-      );
+      // Tap dropdown ("Lihat") on 1.0.4+5 while 1.0.9+10 is shown:
+      // 1.0.9+10 should automatically hide, and 1.0.4+5 should show
+      final targetDropdown = find.byKey(const ValueKey('version_dropdown_1.0.4+5'));
+      await tester.ensureVisible(targetDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(targetDropdown);
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('version_details_1.0.8+9')),
+        find.byKey(const ValueKey('version_details_1.0.9+10')),
         findsNothing,
       );
       expect(

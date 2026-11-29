@@ -321,9 +321,9 @@ void main() {
       final changelog = AppUpdateService.parseChangelog(data);
       expect(changelog, isNotEmpty);
       expect(changelog, equals(AppUpdateService.defaultChangelog));
-      expect(changelog.any((e) => e.toLowerCase().contains('stiker video audio')), isTrue);
+      expect(changelog.any((e) => e.toLowerCase().contains('stiker-anime-1')), isTrue);
       expect(changelog.any((e) => e.toLowerCase().contains('chatbot')), isTrue);
-      expect(changelog.any((e) => e.toLowerCase().contains('crop')), isTrue);
+      expect(changelog.any((e) => e.toLowerCase().contains('stiker video audio')), isTrue);
       expect(changelog.any((e) => e.toLowerCase().contains('perbaikan')), isTrue);
     });
 
