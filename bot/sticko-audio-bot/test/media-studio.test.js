@@ -32,6 +32,11 @@ import {
   ensureSoundStickerProtoPatch,
 } from '../lib/wa-media.js';
 import {
+  classifyDisconnect,
+  computeReconnectDelayMs,
+  resolveWhatsAppWebVersion,
+} from '../lib/wa-connection.js';
+import {
   buildOffHoursAutoReply,
   createCommandRouter,
   DEFAULT_BANNER_WEBP_PATH,
@@ -682,4 +687,79 @@ test('operating hours (19:00-21:00 WIB) auto-reply outside active hours without 
   const sampleReply = buildOffHoursAutoReply(Date.UTC(2026, 0, 1, 14, 15, 0));
   assert.ok(sampleReply.includes('21:15 WIB'));
   assert.equal(/\p{Extended_Pictographic}/u.test(sampleReply), false);
+});
+
+test('wa-connection resolves freshest WA Web version with fallback & classifies all disconnect codes cleanly', async () => {
+  // 1. Prefers live wa-web version and caches it
+  const cache = {};
+  let waWebCalls = 0;
+  let baileysCalls = 0;
+  const r1 = await resolveWhatsAppWebVersion({
+    fetchWaWeb: async () => {
+      waWebCalls++;
+      return { version: [2, 3000, 1056685290], isLatest: true };
+    },
+    fetchBaileys: async () => {
+      baileysCalls++;
+      return { version: [2, 3000, 1056491763], isLatest: true };
+    },
+    cache,
+  });
+  assert.deepEqual(r1.version, [2, 3000, 1056685290]);
+  assert.equal(r1.source, 'wa-web');
+  assert.equal(waWebCalls, 1);
+  assert.equal(baileysCalls, 0);
+
+  // Cache hit avoids redundant HTTP calls on fast reconnect
+  const r2 = await resolveWhatsAppWebVersion({
+    fetchWaWeb: async () => {
+      waWebCalls++;
+      return { version: [2, 3000, 999], isLatest: true };
+    },
+    cache,
+  });
+  assert.deepEqual(r2.version, [2, 3000, 1056685290]);
+  assert.equal(waWebCalls, 1);
+
+  // Fallback to Baileys GitHub JSON when web.whatsapp.com fails
+  const r3 = await resolveWhatsAppWebVersion({
+    fetchWaWeb: async () => {
+      throw new Error('EAI_AGAIN');
+    },
+    fetchBaileys: async () => ({ version: [2, 3000, 1056491763], isLatest: true }),
+    forceRefresh: true,
+    cache: {},
+  });
+  assert.deepEqual(r3.version, [2, 3000, 1056491763]);
+  assert.equal(r3.source, 'baileys-github');
+
+  // 2. Exponential backoff stays bounded
+  assert.equal(computeReconnectDelayMs(1, 2000), 2000);
+  assert.equal(computeReconnectDelayMs(2, 2000), 4000);
+  assert.equal(computeReconnectDelayMs(10, 2000), 30_000);
+
+  // 3. Disconnect classifications
+  const d515 = classifyDisconnect({ error: { output: { statusCode: 515 } } }, { attempt: 1 });
+  assert.equal(d515.shouldReconnect, true);
+  assert.equal(d515.delayMs, 1000);
+
+  const d401 = classifyDisconnect({ error: { output: { statusCode: 401 } } }, { attempt: 1 });
+  assert.equal(d401.shouldReconnect, false);
+  assert.ok(d401.hint.includes('reset-auth'));
+
+  const d440 = classifyDisconnect({ error: { output: { statusCode: 440 } } }, { attempt: 1 });
+  assert.equal(d440.shouldReconnect, false);
+  assert.ok(d440.reasonLabel.includes('440'));
+
+  const d405First = classifyDisconnect({ error: { output: { statusCode: 405 } } }, { attempt: 1, isRegistered: false });
+  assert.equal(d405First.shouldReconnect, true);
+  assert.equal(d405First.forceVersionRefresh, true);
+
+  const d405Loop = classifyDisconnect({ error: { output: { statusCode: 405 } } }, { attempt: 4, isRegistered: false });
+  assert.equal(d405Loop.shouldReconnect, false);
+  assert.ok(d405Loop.hint.includes('reset-auth'));
+
+  const d408 = classifyDisconnect({ error: { output: { statusCode: 408 }, message: 'Timed Out' } }, { attempt: 2 });
+  assert.equal(d408.shouldReconnect, true);
+  assert.equal(d408.errorMessage, 'Timed Out');
 });

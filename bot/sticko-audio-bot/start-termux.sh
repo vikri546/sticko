@@ -30,11 +30,23 @@ cleanup() {
   if [ -n "$TUNNEL_PID" ]; then
     kill "$TUNNEL_PID" >/dev/null 2>&1 || true
   fi
+  rm -f .bot.pid
   if command -v termux-wake-unlock >/dev/null 2>&1; then
     termux-wake-unlock || true
   fi
 }
 trap cleanup EXIT INT TERM
+
+# 3b. Hentikan proses bot lama jika masih berjalan agar tidak konflik sesi WhatsApp (kode 440)
+if [ -f .bot.pid ]; then
+  OLD_PID=$(cat .bot.pid 2>/dev/null || true)
+  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+    echo "♻️ Menghentikan proses bot sebelumnya (PID $OLD_PID) agar tidak konflik sesi..."
+    kill "$OLD_PID" >/dev/null 2>&1 || true
+    sleep 1
+  fi
+  rm -f .bot.pid
+fi
 
 # 4. Jalankan Cloudflare Tunnel dengan HTTP/2 + IPv4 (stabil di jaringan seluler & Termux Android)
 if command -v cloudflared >/dev/null 2>&1; then
