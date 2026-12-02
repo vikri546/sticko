@@ -55,5 +55,6 @@ bot/sticko-audio-bot/auth_session/
 bot/sticko-audio-bot/.public_url.txt
 bot/sticko-audio-bot/.cloudflared.log
 bot/sticko-audio-bot/.bot.pid
+bot/sticko-audio-bot/.channel_config.json
 
 

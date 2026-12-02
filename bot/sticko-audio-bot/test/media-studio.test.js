@@ -52,6 +52,10 @@ import {
   parseWatermarkArgs,
   resolveTargetMedia,
 } from '../commands/media-studio.js';
+import {
+  parseChannelReference,
+  parsePostChannelArgs,
+} from '../commands/channel-studio.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -903,4 +907,214 @@ test('admin (083875674383) bypasses operating hours 24/7 while non-admins get of
     ),
     false,
   );
+});
+
+test('admin !setch and !postch upload plaintext newsletter media & dispatch valid @newsletter sound sticker stanza', async () => {
+  ensureSoundStickerProtoPatch();
+
+  // Parser checks
+  assert.deepEqual(
+    parseChannelReference('https://whatsapp.com/channel/0029VaStickoTest123/?ref=share'),
+    { type: 'invite', value: '0029VaStickoTest123' },
+  );
+  assert.deepEqual(
+    parseChannelReference('120363999888777666@newsletter'),
+    { type: 'jid', value: '120363999888777666@newsletter' },
+  );
+  assert.deepEqual(
+    parsePostChannelArgs('https://whatsapp.com/channel/0029VaStickoTest123 PaketCh|Admin'),
+    {
+      channelRef: { type: 'invite', value: '0029VaStickoTest123' },
+      watermarkText: 'PaketCh|Admin',
+    },
+  );
+  assert.deepEqual(parsePostChannelArgs('PaketCh|Admin'), {
+    channelRef: null,
+    watermarkText: 'PaketCh|Admin',
+  });
+
+  const workDir = await createTempWorkDir();
+  try {
+    const imgPath = await createSampleImage(workDir);
+    const vidPath = await createSampleAvVideo(workDir);
+    const imgBuf = await fs.promises.readFile(imgPath);
+    const vidBuf = await fs.promises.readFile(vidPath);
+    const cfgPath = path.join(workDir, 'channel_cfg.json');
+
+    const uploadRequests = [];
+    const sentNodes = [];
+    const sentTexts = [];
+    const sentReactions = [];
+    let mockRole = 'ADMIN';
+
+    const fakeSock = {
+      user: { id: '6285165569106:1@s.whatsapp.net' },
+      async refreshMediaConn() {
+        return { auth: 'TEST_AUTH_TOKEN', hosts: [{ hostname: 'mmg.whatsapp.net' }] };
+      },
+      async newsletterMetadata(type, key) {
+        if (type === 'invite' && key === '0029VaStickoTest123') {
+          return {
+            id: '120363999888777666@newsletter',
+            name: 'Sticko Official Channel',
+            viewer_metadata: { role: mockRole },
+          };
+        }
+        return {
+          id: key,
+          name: 'Sticko Official Channel',
+          viewer_metadata: { role: mockRole },
+        };
+      },
+      async sendNode(stanza) {
+        sentNodes.push(stanza);
+      },
+      async sendMessage(jid, content, opts = {}) {
+        if (content.react) {
+          sentReactions.push({ jid, msgId: content.react.key?.id, emoji: content.react.text });
+          return { key: { remoteJid: jid, id: `RCT_${sentReactions.length}` } };
+        }
+        sentTexts.push({ jid, text: content.text, opts });
+        return { key: { remoteJid: jid, id: opts.messageId || 'T1' }, message: { conversation: content.text } };
+      },
+    };
+
+    const fakeFetch = async (url, init) => {
+      uploadRequests.push({ url, method: init.method, headers: init.headers, body: init.body });
+      const isAudio = url.includes('/newsletter/newsletter-audio/');
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            url: `https://mmg.whatsapp.net/m1/v/t62.${isAudio ? 'audio' : 'sticker'}`,
+            direct_path: `/m1/v/t62.${isAudio ? 'audio' : 'sticker'}`,
+            handle: isAudio ? 'HANDLE_AUDIO_1' : 'HANDLE_STICKER_1',
+          };
+        },
+      };
+    };
+
+    const sender = createMediaSender({ rememberSentMessage: () => {} });
+    const router = createCommandRouter({
+      sender,
+      now: () => Date.UTC(2026, 0, 1, 5, 30, 0), // 12:30 WIB (outside active hours; admin still works 24/7!)
+      channelConfigPath: cfgPath,
+      newsletterFetch: fakeFetch,
+      downloadMedia: async (targetMsg) => (targetMsg.key.id === 'CH_VID' ? vidBuf : imgBuf),
+    });
+
+    // Verify admin !menu stays <= 1024 chars and includes !postch & !setch (while non-admin hides them)
+    const adminMenu = router.buildMenuText({ isAdmin: true });
+    const userMenu = router.buildMenuText({ isAdmin: false });
+    assert.ok(adminMenu.includes('!postch') && adminMenu.includes('!setch'));
+    assert.ok(!userMenu.includes('!postch') && !userMenu.includes('!setch'));
+    assert.ok(adminMenu.length <= 1024, `Admin menu exceeded 1024 chars: ${adminMenu.length}`);
+    assert.equal(/\p{Extended_Pictographic}/u.test(adminMenu), false);
+
+    // 1. Non-admin during active hours is rejected from !postch with ⛔
+    const activeRouter = createCommandRouter({
+      sender,
+      now: () => Date.UTC(2026, 0, 1, 13, 0, 0), // 20:00 WIB
+      channelConfigPath: cfgPath,
+      newsletterFetch: fakeFetch,
+    });
+    const nonAdminBlocked = await activeRouter.handleMessage({
+      sock: fakeSock,
+      msg: { key: { remoteJid: '628111222333@s.whatsapp.net', id: 'NA1', fromMe: false }, message: { conversation: '!setch https://whatsapp.com/channel/0029VaStickoTest123' } },
+      replyJid: '628111222333@s.whatsapp.net',
+      rawRemoteJid: '628111222333@s.whatsapp.net',
+    });
+    assert.equal(nonAdminBlocked, false);
+    assert.deepEqual(
+      sentReactions.filter((r) => r.msgId === 'NA1').map((r) => r.emoji),
+      ['⛔'],
+    );
+    assert.equal(sentNodes.length, 0);
+
+    // 2. Bot lacking admin role in channel fails clearly before any upload
+    mockRole = 'SUBSCRIBER';
+    await router.handleMessage({
+      sock: fakeSock,
+      msg: { key: { remoteJid: '6283875674383@s.whatsapp.net', id: 'SC_FAIL', fromMe: false }, message: { conversation: '!setch https://whatsapp.com/channel/0029VaStickoTest123' } },
+      replyJid: '6283875674383@s.whatsapp.net',
+      rawRemoteJid: '6283875674383@s.whatsapp.net',
+    });
+    assert.ok(sentTexts[sentTexts.length - 1].text.includes('Admin Saluran'));
+    assert.deepEqual(
+      sentReactions.filter((r) => r.msgId === 'SC_FAIL').map((r) => r.emoji),
+      ['⏳', '❌'],
+    );
+
+    // 3. Admin configures default channel with !setch
+    mockRole = 'ADMIN';
+    await router.handleMessage({
+      sock: fakeSock,
+      msg: { key: { remoteJid: '6283875674383@s.whatsapp.net', id: 'SC_OK', fromMe: false }, message: { conversation: '!setch https://whatsapp.com/channel/0029VaStickoTest123' } },
+      replyJid: '6283875674383@s.whatsapp.net',
+      rawRemoteJid: '6283875674383@s.whatsapp.net',
+    });
+    assert.ok(sentTexts[sentTexts.length - 1].text.includes('SALURAN DEFAULT TERSIMPAN'));
+    assert.deepEqual(
+      sentReactions.filter((r) => r.msgId === 'SC_OK').map((r) => r.emoji),
+      ['⏳', '✅'],
+    );
+
+    // 4. Admin sends video with !postch (using saved default channel) -> sound sticker to @newsletter
+    await router.handleMessage({
+      sock: fakeSock,
+      msg: { key: { remoteJid: '6283875674383@s.whatsapp.net', id: 'CH_VID', fromMe: false }, message: { videoMessage: { caption: '!postch StickoCh|Admin', seconds: 2 } } },
+      replyJid: '6283875674383@s.whatsapp.net',
+      rawRemoteJid: '6283875674383@s.whatsapp.net',
+    });
+
+    assert.equal(uploadRequests.length, 2);
+    assert.ok(uploadRequests[0].url.includes('/newsletter/newsletter-image/'));
+    assert.ok(uploadRequests[1].url.includes('/newsletter/newsletter-audio/'));
+    // Plaintext upload: raw WebP RIFF header & raw OggS header (NOT AES-encrypted ciphertext!)
+    assert.equal(uploadRequests[0].body.subarray(0, 4).toString('ascii'), 'RIFF');
+    assert.equal(uploadRequests[1].body.subarray(0, 4).toString('ascii'), 'OggS');
+
+    assert.equal(sentNodes.length, 1);
+    const stanza = sentNodes[0];
+    assert.equal(stanza.tag, 'message');
+    assert.equal(stanza.attrs.to, '120363999888777666@newsletter');
+    assert.equal(stanza.attrs.type, 'media');
+    assert.equal(stanza.attrs.media_id, 'HANDLE_STICKER_1');
+    assert.equal(stanza.content[0].tag, 'plaintext');
+    assert.equal(stanza.content[0].attrs.mediatype, 'sticker');
+
+    // Verify encoded newsletter protobuf decodes cleanly without mediaKey & carries embedded audio
+    const decodedMsg = proto.Message.decode(stanza.content[0].content);
+    assert.ok(decodedMsg.stickerMessage);
+    assert.equal(decodedMsg.stickerMessage.directPath, '/m1/v/t62.sticker');
+    assert.equal(decodedMsg.stickerMessage.mediaKey?.length || 0, 0);
+    assert.ok(stanza.content[0].content.includes(Buffer.from('/m1/v/t62.audio')));
+    assert.deepEqual(
+      sentReactions.filter((r) => r.msgId === 'CH_VID').map((r) => r.emoji),
+      ['⏳', '📢'],
+    );
+
+    // 5. Admin sends photo with !postch -> static sticker to @newsletter
+    await router.handleMessage({
+      sock: fakeSock,
+      msg: { key: { remoteJid: '6283875674383@s.whatsapp.net', id: 'CH_IMG', fromMe: false }, message: { imageMessage: { caption: '!postch' } } },
+      replyJid: '6283875674383@s.whatsapp.net',
+      rawRemoteJid: '6283875674383@s.whatsapp.net',
+    });
+    assert.equal(sentNodes.length, 2);
+    assert.equal(sentNodes[1].attrs.to, '120363999888777666@newsletter');
+    assert.deepEqual(
+      sentReactions.filter((r) => r.msgId === 'CH_IMG').map((r) => r.emoji),
+      ['⏳', '📢'],
+    );
+
+    // Ensure all text replies remain emoji-free
+    const emojiRegex = /\p{Extended_Pictographic}/u;
+    for (const { text } of sentTexts) {
+      assert.equal(emojiRegex.test(text), false, `Found emoji in channel reply:\n${text}`);
+    }
+  } finally {
+    await cleanupDir(workDir);
+  }
 });

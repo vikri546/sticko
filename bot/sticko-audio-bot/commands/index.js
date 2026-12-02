@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { extractMessageContent } from '@whiskeysockets/baileys';
 import { loadBannerImageForWhatsApp } from '../lib/media.js';
 import { mediaStudioCommands } from './media-studio.js';
+import { channelStudioCommands } from './channel-studio.js';
 
 const PREFIX = '!';
 const BOT_NAME = process.env.STICKO_BOT_NAME || 'Sticko Bot';
@@ -216,6 +217,8 @@ export function createCommandRouter({
   now = () => Date.now(),
   schedule = DEFAULT_OPERATING_SCHEDULE,
   adminNumbers,
+  channelConfigPath,
+  newsletterFetch,
 } = {}) {
   const scheduleCfg = { ...DEFAULT_OPERATING_SCHEDULE, ...schedule };
   const adminNumberSet = parseAdminNumbers(adminNumbers);
@@ -258,13 +261,14 @@ export function createCommandRouter({
     }
   }
 
-  function buildMenuText() {
+  function buildMenuText({ isAdmin = false } = {}) {
     const status = getBotStatus();
     const uptime = formatUptime(Date.now() - startedAt);
     const botNum = status.botNumber ? `+${status.botNumber}` : 'Aktif';
 
     const grouped = new Map();
     for (const cmd of orderedCommands) {
+      if (cmd.adminOnly && !isAdmin) continue;
       const cat = cmd.category || 'Lainnya';
       if (!grouped.has(cat)) grouped.set(cat, []);
       grouped.get(cat).push(cmd);
@@ -281,7 +285,7 @@ export function createCommandRouter({
       ['Jam Aktif', formatActiveHoursLabel(scheduleCfg)],
       ['Nomor', botNum],
       ['Uptime', uptime],
-      ['Prefix', `${PREFIX} (wajib di awal pesan)`],
+      ['Prefix', `${PREFIX} (wajib di awal)`],
     ]);
 
     return [
@@ -291,12 +295,17 @@ export function createCommandRouter({
       infoCard,
       '',
       ...sections.flatMap((s) => [s, '']),
-      `> *Cara Pakai:* Kirim media disertai caption perintah, atau balas (reply) media/stiker dengan perintah di atas.`,
+      `> *Cara Pakai:* Kirim atau balas media dengan perintah di atas.`,
     ].join('\n');
   }
 
   // Category 1: Stiker & Media Studio (shown first in !menu)
   for (const cmd of mediaStudioCommands) {
+    register(cmd);
+  }
+
+  // Admin-only Channel / Newsletter commands (!setch, !postch)
+  for (const cmd of channelStudioCommands) {
     register(cmd);
   }
 
@@ -306,10 +315,10 @@ export function createCommandRouter({
     aliases: ['help', 'start'],
     category: 'Info & Sistem',
     usage: '`!menu`',
-    description: 'Menampilkan informasi bot & daftar perintah',
+    description: 'Daftar perintah & info bot',
     mediaJob: false,
-    async execute({ sock, msg, replyJid }) {
-      await sendBrandedCard(sock, replyJid, buildMenuText(), msg);
+    async execute({ sock, msg, replyJid, isAdmin }) {
+      await sendBrandedCard(sock, replyJid, buildMenuText({ isAdmin }), msg);
       console.log(`[!menu] Terkirim -> ${replyJid.split('@')[0]}`);
     },
   });
@@ -319,7 +328,7 @@ export function createCommandRouter({
     aliases: ['ping', 'runtime'],
     category: 'Info & Sistem',
     usage: '`!status` / `!ping`',
-    description: 'Cek latensi respon, uptime, & status server',
+    description: 'Cek latensi, uptime & server',
     mediaJob: false,
     async execute({ sock, msg, replyJid, receivedAt }) {
       const latencyMs = Math.max(now() - receivedAt, 1);
@@ -355,7 +364,7 @@ export function createCommandRouter({
     aliases: ['apk'],
     category: 'Info & Sistem',
     usage: '`!sticko`',
-    description: 'Panduan koneksi aplikasi Android Sticko',
+    description: 'Panduan koneksi APK Sticko',
     mediaJob: false,
     async execute({ sock, msg, replyJid }) {
       await sendBrandedCard(
@@ -458,6 +467,19 @@ export function createCommandRouter({
       return false;
     }
 
+    if (cmd.adminOnly && !isAdmin) {
+      if (!isGroup) {
+        await reactSafe(sock, replyJid, msg, '⛔');
+        await sender.sendText(
+          sock,
+          replyJid,
+          `*AKSES TERBATAS*\nPerintah \`!${parsed.name}\` hanya dapat digunakan oleh admin ${BOT_NAME}.`,
+          { quoted: msg },
+        );
+      }
+      return false;
+    }
+
     const senderKey = String(msg.key.participant || replyJid);
     const throttle = checkBurstThrottle(senderKey);
     if (throttle.throttled) {
@@ -486,6 +508,8 @@ export function createCommandRouter({
       logger,
       receivedAt,
       downloadMedia,
+      channelConfigPath,
+      newsletterFetch,
     };
 
     // React with processing emoji when command starts, then update to a matching emoji when done

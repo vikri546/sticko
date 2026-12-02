@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  encodeBase64EncodedStringForUpload,
   generateMessageIDV2,
   getContentType,
   getMediaKeys,
@@ -10,6 +11,15 @@ import {
   normalizeMessageContent,
   proto,
 } from '@whiskeysockets/baileys';
+
+export const NEWSLETTER_MEDIA_PATH_MAP = Object.freeze({
+  image: '/newsletter/newsletter-image',
+  sticker: '/newsletter/newsletter-image',
+  video: '/newsletter/newsletter-video',
+  audio: '/newsletter/newsletter-audio',
+  ptt: '/newsletter/newsletter-audio',
+  document: '/newsletter/newsletter-document',
+});
 import { cleanupDir, createTempWorkDir } from './media.js';
 import { isAnimatedWebp } from './webp-exif.js';
 
@@ -140,6 +150,90 @@ export async function uploadEncryptedMediaAtomic(sock, plainBuffer, mediaType) {
   } finally {
     await cleanupDir(workDir);
   }
+}
+
+// Plaintext (unencrypted) media upload required by WhatsApp Channels (@newsletter),
+// matching whatsmeow `UploadNewsletter` & Baileys newsletter media routing.
+export async function uploadNewsletterMediaAtomic(
+  sock,
+  plainBuffer,
+  mediaType,
+  { fetchFn = globalThis.fetch, timeoutMs = 45_000 } = {},
+) {
+  const routePath = NEWSLETTER_MEDIA_PATH_MAP[mediaType];
+  if (!routePath) {
+    throw new Error(`Tipe media saluran tidak didukung: ${mediaType}`);
+  }
+  if (typeof sock?.refreshMediaConn !== 'function') {
+    throw new Error('Koneksi media WhatsApp (refreshMediaConn) tidak tersedia.');
+  }
+  if (typeof fetchFn !== 'function') {
+    throw new Error('HTTP client fetch tidak tersedia pada runtime Node.js.');
+  }
+
+  const fileSha256 = crypto.createHash('sha256').update(plainBuffer).digest();
+  const token = encodeBase64EncodedStringForUpload(fileSha256.toString('base64'));
+
+  let uploadInfo = await sock.refreshMediaConn(false);
+  let lastError = null;
+
+  for (let round = 0; round < 2; round++) {
+    const hosts = uploadInfo?.hosts || [];
+    const auth = encodeURIComponent(uploadInfo?.auth || '');
+
+    for (const { hostname } of hosts) {
+      if (!hostname) continue;
+      const uploadUrl = `https://${hostname}${routePath}/${token}?auth=${auth}&token=${token}`;
+      try {
+        const res = await fetchFn(uploadUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            Origin: 'https://web.whatsapp.com',
+            Referer: 'https://web.whatsapp.com/',
+          },
+          body: plainBuffer,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          throw new Error(`HTTP ${res.status}${errText ? `: ${errText.slice(0, 140)}` : ''}`);
+        }
+        const data = await res.json();
+        const directPath = data?.direct_path || data?.directPath || '';
+        const mediaUrl =
+          data?.url ||
+          data?.mediaUrl ||
+          (directPath ? `https://mmg.whatsapp.net${directPath}` : '');
+        const handle = String(data?.handle || data?.media_id || '');
+        if (!directPath && !mediaUrl) {
+          throw new Error(`Respon upload saluran tidak valid: ${JSON.stringify(data)}`);
+        }
+        return {
+          url: mediaUrl,
+          directPath,
+          handle,
+          fileSha256,
+          fileLength: plainBuffer.byteLength,
+        };
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    if (round === 0) {
+      try {
+        uploadInfo = await sock.refreshMediaConn(true);
+      } catch (err) {
+        lastError = err;
+        break;
+      }
+    }
+  }
+
+  throw new Error(
+    `Gagal mengunggah media saluran (${mediaType}): ${lastError?.message || 'semua host gagal'}`,
+  );
 }
 
 // Mirrors Baileys' `generateWAMessageFromContent` quote builder without mutating the original message.
@@ -336,6 +430,107 @@ export function createMediaSender({ rememberSentMessage }) {
     return relayTracked(sock, jid, { audioMessage: audioProto }, ptt ? 'PTT' : 'AUD');
   }
 
+  async function sendNewsletterStanza(sock, newsletterJid, messagePayload, { mediaType, mediaHandle, idPrefix }) {
+    if (!String(newsletterJid || '').endsWith('@newsletter')) {
+      throw new Error('JID saluran tidak valid (harus berakhiran @newsletter).');
+    }
+    if (typeof sock?.sendNode !== 'function') {
+      throw new Error('Fungsi sock.sendNode tidak tersedia untuk mengirim pesan ke saluran.');
+    }
+    const msgId = nextMessageId(sock, idPrefix);
+    const encodedBytes = Buffer.from(proto.Message.encode(messagePayload).finish());
+    const stanza = {
+      tag: 'message',
+      attrs: {
+        to: newsletterJid,
+        id: msgId,
+        type: mediaType ? 'media' : 'text',
+        ...(mediaHandle ? { media_id: mediaHandle } : {}),
+      },
+      content: [
+        {
+          tag: 'plaintext',
+          attrs: mediaType ? { mediatype: mediaType } : {},
+          content: encodedBytes,
+        },
+      ],
+    };
+    await sock.sendNode(stanza);
+    return msgId;
+  }
+
+  async function sendStickerToNewsletter(sock, newsletterJid, webpBuffer, { isAnimated, fetchFn } = {}) {
+    const upload = await uploadNewsletterMediaAtomic(sock, webpBuffer, 'sticker', { fetchFn });
+    const animated = typeof isAnimated === 'boolean' ? isAnimated : isAnimatedWebp(webpBuffer);
+    const stickerProto = proto.Message.StickerMessage.fromObject({
+      url: upload.url,
+      directPath: upload.directPath,
+      fileSha256: upload.fileSha256,
+      fileLength: upload.fileLength,
+      mimetype: 'image/webp',
+      isAnimated: animated,
+      width: 512,
+      height: 512,
+    });
+    return sendNewsletterStanza(
+      sock,
+      newsletterJid,
+      { stickerMessage: stickerProto },
+      { mediaType: 'sticker', mediaHandle: upload.handle, idPrefix: 'NSTK' },
+    );
+  }
+
+  async function sendSoundStickerToNewsletter(
+    sock,
+    newsletterJid,
+    { webpBuffer, opusBuffer, durationSeconds = 5, useEnvelope = false, fetchFn } = {},
+  ) {
+    const stickerUpload = await uploadNewsletterMediaAtomic(sock, webpBuffer, 'sticker', { fetchFn });
+    const audioUpload = await uploadNewsletterMediaAtomic(sock, opusBuffer, 'audio', { fetchFn });
+    const safeSeconds = Math.min(Math.max(Math.ceil(durationSeconds), 1), 10);
+
+    const stickerProto = proto.Message.StickerMessage.fromObject({
+      url: stickerUpload.url,
+      directPath: stickerUpload.directPath,
+      fileSha256: stickerUpload.fileSha256,
+      fileLength: stickerUpload.fileLength,
+      mimetype: 'image/webp',
+      isAnimated: true,
+      width: 512,
+      height: 512,
+    });
+
+    const audioProto = proto.Message.AudioMessage.fromObject({
+      url: audioUpload.url,
+      directPath: audioUpload.directPath,
+      fileSha256: audioUpload.fileSha256,
+      fileLength: audioUpload.fileLength,
+      mimetype: 'audio/ogg; codecs=opus',
+      ptt: false,
+      seconds: safeSeconds,
+    });
+
+    Object.defineProperty(stickerProto, SOUND_AUDIO_SYM, {
+      value: audioProto,
+      enumerable: false,
+    });
+
+    const messagePayload = { stickerMessage: stickerProto };
+    if (useEnvelope) {
+      Object.defineProperty(stickerProto, USE_ENVELOPE_SYM, { value: true, enumerable: false });
+      Object.defineProperty(messagePayload, USE_ENVELOPE_SYM, { value: true, enumerable: false });
+    }
+
+    console.log(
+      `📢 Media stiker audio saluran terunggah (webp=${webpBuffer.byteLength}B, opus=${opusBuffer.byteLength}B, durasi=${safeSeconds}s, handle=${stickerUpload.handle ? 'ok' : 'none'})`,
+    );
+    return sendNewsletterStanza(sock, newsletterJid, messagePayload, {
+      mediaType: 'sticker',
+      mediaHandle: stickerUpload.handle,
+      idPrefix: 'NSND',
+    });
+  }
+
   async function sendReaction(sock, jid, msg, emoji) {
     if (!msg?.key?.id || typeof sock?.sendMessage !== 'function') return null;
     const targetJid = msg.key.remoteJid || jid;
@@ -360,6 +555,8 @@ export function createMediaSender({ rememberSentMessage }) {
     sendText,
     sendSticker,
     sendSoundSticker,
+    sendStickerToNewsletter,
+    sendSoundStickerToNewsletter,
     sendImage,
     sendVideo,
     sendAudio,
