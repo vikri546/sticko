@@ -466,6 +466,19 @@ async function handleIncomingChatMessage(sock, msg) {
   });
 }
 
+async function syncAdminLidMappings(sock) {
+  const admins = commandRouter.getAdminNumbers?.() || [];
+  for (const digits of admins) {
+    const pnJid = `${digits}@s.whatsapp.net`;
+    try {
+      const [info] = (await sock.onWhatsApp(pnJid)) || [];
+      if (info?.lid) {
+        recordLidMapping(info.lid, pnJid);
+      }
+    } catch (_) {}
+  }
+}
+
 async function ensureBotOwnLid(sock, saveCreds) {
   const me = sock?.authState?.creds?.me;
   if (!me?.id) return;
@@ -641,8 +654,13 @@ async function startWhatsAppBot() {
         connectedBotNumber = sock.user?.id?.split(':')[0]?.split('@')[0] || cachedPairingPhone || null;
         console.log(`\n✅ Sticko Bot TERHUBUNG ke WhatsApp (Nomor Bot: ${connectedBotNumber || 'aktif'}, WA Web v${version.join('.')})`);
         console.log(`⏰ Jam aktif layanan: ${commandRouter.getScheduleStatus().activeHoursLabel} (setiap hari)`);
+        const admins = commandRouter.getAdminNumbers?.() || [];
+        if (admins.length > 0) {
+          console.log(`👑 Admin bebas jam aktif: ${admins.map((n) => `+${n}`).join(', ')}`);
+        }
         console.log('📋 Perintah aktif: !menu, !sa, !s, !wm, !toimg, !tovid, !togif, !tomp3, !tovn, !smeme, !status, !sticko\n');
         ensureBotOwnLid(sock, saveCreds).catch(() => {});
+        syncAdminLidMappings(sock).catch(() => {});
       } else if (connection === 'close') {
         isWaConnected = false;
         reconnectAttempts += 1;

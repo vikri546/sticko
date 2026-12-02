@@ -10,6 +10,59 @@ const MAX_CONCURRENT_MEDIA_JOBS = 2;
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_BANNER_WEBP_PATH = path.resolve(MODULE_DIR, '../assets/sticko-banner.webp');
 
+export const DEFAULT_ADMIN_NUMBERS = Object.freeze(['6283875674383']);
+
+export function normalizeAdminPhoneDigits(raw) {
+  const str = String(raw || '').trim();
+  if (!str || str.endsWith('@g.us') || str.endsWith('@lid')) return '';
+  const userPart = str.split('@')[0].split(':')[0];
+  let digits = userPart.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('08')) {
+    digits = '62' + digits.slice(1);
+  } else if (digits.startsWith('8')) {
+    digits = '62' + digits;
+  }
+  if (digits.length < 8 || digits.length > 16) return '';
+  return digits;
+}
+
+export function parseAdminNumbers(input) {
+  const rawList = Array.isArray(input)
+    ? input
+    : typeof input === 'string'
+      ? input.split(/[,\s]+/)
+      : process.env.BOT_ADMIN_NUMBERS !== undefined
+        ? process.env.BOT_ADMIN_NUMBERS.split(/[,\s]+/)
+        : [...DEFAULT_ADMIN_NUMBERS];
+  const set = new Set();
+  for (const item of rawList) {
+    const normalized = normalizeAdminPhoneDigits(item);
+    if (normalized) set.add(normalized);
+  }
+  return set;
+}
+
+export function isAdminSender({ msg, replyJid, rawRemoteJid } = {}, adminSet) {
+  if (!adminSet || adminSet.size === 0) return false;
+  const isGroup = String(rawRemoteJid || '').endsWith('@g.us');
+  const key = msg?.key || {};
+  const candidates = [
+    key.participantPn,
+    key.participant,
+    key.senderPn,
+    key.remoteJidAlt,
+    ...(isGroup ? [] : [replyJid, rawRemoteJid, key.remoteJid]),
+  ];
+  for (const cand of candidates) {
+    const digits = normalizeAdminPhoneDigits(cand);
+    if (digits && adminSet.has(digits)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export const DEFAULT_OPERATING_SCHEDULE = Object.freeze({
   enabled: process.env.BOT_SCHEDULE_ENABLED !== 'false',
   startHour: Number(process.env.BOT_ACTIVE_START_HOUR ?? 19), // 7:00 PM
@@ -162,12 +215,21 @@ export function createCommandRouter({
   downloadMedia,
   now = () => Date.now(),
   schedule = DEFAULT_OPERATING_SCHEDULE,
+  adminNumbers,
 } = {}) {
   const scheduleCfg = { ...DEFAULT_OPERATING_SCHEDULE, ...schedule };
+  const adminNumberSet = parseAdminNumbers(adminNumbers);
   const commands = new Map();
   const orderedCommands = [];
   const mediaPool = createMediaSemaphore(MAX_CONCURRENT_MEDIA_JOBS);
   const lastOffHoursNotice = new Map();
+
+  async function reactSafe(sock, replyJid, msg, emoji) {
+    if (typeof sender?.sendReaction !== 'function') return;
+    try {
+      await sender.sendReaction(sock, replyJid, msg, emoji);
+    } catch (_) {}
+  }
 
   async function sendBrandedCard(sock, replyJid, captionText, msg) {
     if (typeof sender?.sendImage === 'function') {
@@ -348,10 +410,11 @@ export function createCommandRouter({
 
     const isGroup = String(rawRemoteJid || '').endsWith('@g.us');
     const cmd = commands.get(parsed.name);
+    const isAdmin = isAdminSender({ msg, replyJid, rawRemoteJid }, adminNumberSet);
 
-    // Operating-hours guard (default 19:00 - 21:00 WIB / 7 PM - 9 PM every day)
+    // Operating-hours guard (default 19:00 - 21:00 WIB / 7 PM - 9 PM every day; admins bypass 24/7)
     const scheduleStatus = getOperatingScheduleStatus(receivedAt, scheduleCfg);
-    if (!scheduleStatus.isActive) {
+    if (!scheduleStatus.isActive && !isAdmin) {
       if (!isGroup || cmd) {
         const senderKey = String(msg.key.participant || replyJid);
         const lastSent = lastOffHoursNotice.get(senderKey) || 0;
@@ -363,6 +426,7 @@ export function createCommandRouter({
               if (receivedAt - ts > Math.max(cooldown, 60_000)) lastOffHoursNotice.delete(k);
             }
           }
+          await reactSafe(sock, replyJid, msg, '⏰');
           await sender.sendText(
             sock,
             replyJid,
@@ -378,6 +442,7 @@ export function createCommandRouter({
     if (!cmd) {
       // Only notify on unknown `!command` in direct chat so groups stay noise-free
       if (!isGroup) {
+        await reactSafe(sock, replyJid, msg, '❓');
         await sender.sendText(
           sock,
           replyJid,
@@ -397,6 +462,7 @@ export function createCommandRouter({
     const throttle = checkBurstThrottle(senderKey);
     if (throttle.throttled) {
       if (throttle.shouldNotify) {
+        await reactSafe(sock, replyJid, msg, '⚠️');
         await sender.sendText(
           sock,
           replyJid,
@@ -413,6 +479,7 @@ export function createCommandRouter({
       replyJid,
       rawRemoteJid,
       isGroup,
+      isAdmin,
       commandName: parsed.name,
       argsText: parsed.argsText,
       sender,
@@ -421,18 +488,31 @@ export function createCommandRouter({
       downloadMedia,
     };
 
-    if (cmd.mediaJob) {
-      await mediaPool.run(() => cmd.execute(ctx));
-    } else {
-      await cmd.execute(ctx);
+    // React with processing emoji when command starts, then update to a matching emoji when done
+    await reactSafe(sock, replyJid, msg, '⏳');
+    try {
+      const outcome = cmd.mediaJob
+        ? await mediaPool.run(() => cmd.execute(ctx))
+        : await cmd.execute(ctx);
+      const finalEmoji =
+        outcome === 'error'
+          ? '❌'
+          : outcome === 'warn'
+            ? '⚠️'
+            : cmd.doneEmoji || '✅';
+      await reactSafe(sock, replyJid, msg, finalEmoji);
+      return true;
+    } catch (err) {
+      await reactSafe(sock, replyJid, msg, '❌');
+      throw err;
     }
-    return true;
   }
 
   return {
     handleMessage,
     buildMenuText,
     getScheduleStatus: () => getOperatingScheduleStatus(now(), scheduleCfg),
+    getAdminNumbers: () => [...adminNumberSet],
     getCommandNames: () => [...commands.keys()],
   };
 }

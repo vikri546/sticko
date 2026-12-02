@@ -187,6 +187,7 @@ export const mediaStudioCommands = [
     usage: '`!sa [Paket|Author]`',
     description: 'Video (maks 10 dtk) ke stiker audio bersuara',
     mediaJob: true,
+    doneEmoji: '🔊',
     async execute({ sock, msg, replyJid, argsText, sender, logger, downloadMedia }) {
       const target = resolveTargetMedia(msg, ['video'], sock.user?.id);
       if (!target) {
@@ -200,7 +201,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
-        return;
+        return 'warn';
       }
 
       const declaredSeconds = Number(target.info?.seconds || 0);
@@ -214,7 +215,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
-        return;
+        return 'warn';
       }
 
       const wm = parseWatermarkArgs(argsText);
@@ -236,7 +237,7 @@ export const mediaStudioCommands = [
             ),
             { quoted: msg },
           );
-          return;
+          return 'warn';
         }
         if (info.hasVideo && !info.hasAudio) {
           await sender.sendText(
@@ -248,7 +249,7 @@ export const mediaStudioCommands = [
             ),
             { quoted: msg },
           );
-          return;
+          return 'warn';
         }
 
         const maxSaSec = declaredSeconds > 0 ? Math.min(declaredSeconds, 10) : 10;
@@ -265,6 +266,7 @@ export const mediaStudioCommands = [
           quoted: msg,
         });
         console.log(`[!sa] Stiker audio terkirim -> ${replyJid.split('@')[0]}`);
+        return 'ok';
       } catch (err) {
         console.error('[Cmd:sa]', err?.message || err);
         await sender.sendText(
@@ -276,6 +278,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
+        return 'error';
       } finally {
         await cleanupDir(workDir);
       }
@@ -288,6 +291,7 @@ export const mediaStudioCommands = [
     usage: '`!s [Paket|Author]`',
     description: 'Foto, GIF, atau video (maks 10 dtk) ke stiker WA',
     mediaJob: true,
+    doneEmoji: '✨',
     async execute({ sock, msg, replyJid, argsText, sender, logger, downloadMedia }) {
       const target = resolveTargetMedia(msg, ['image', 'video'], sock.user?.id);
       if (!target) {
@@ -301,7 +305,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
-        return;
+        return 'warn';
       }
 
       if (target.kind === 'video') {
@@ -316,7 +320,7 @@ export const mediaStudioCommands = [
             ),
             { quoted: msg },
           );
-          return;
+          return 'warn';
         }
       }
 
@@ -341,7 +345,7 @@ export const mediaStudioCommands = [
               ),
               { quoted: msg },
             );
-            return;
+            return 'warn';
           }
           rawWebp = await convertVideoToAnimatedWebpBuffer(inputPath, workDir);
         } else {
@@ -354,6 +358,7 @@ export const mediaStudioCommands = [
           quoted: msg,
         });
         console.log(`[!s] Stiker ${target.kind === 'video' ? 'animasi' : 'statis'} terkirim -> ${replyJid.split('@')[0]}`);
+        return 'ok';
       } catch (err) {
         console.error('[Cmd:s]', err?.message || err);
         await sender.sendText(
@@ -365,6 +370,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
+        return 'error';
       } finally {
         await cleanupDir(workDir);
       }
@@ -377,6 +383,7 @@ export const mediaStudioCommands = [
     usage: '`!wm Paket|Author`',
     description: 'Ubah nama paket & author pada stiker',
     mediaJob: true,
+    doneEmoji: '✨',
     async execute({ sock, msg, replyJid, argsText, sender, logger, downloadMedia }) {
       const target = resolveTargetMedia(msg, ['sticker'], sock.user?.id);
       const wm = parseWatermarkArgs(argsText, { requireInput: true });
@@ -391,7 +398,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
-        return;
+        return 'warn';
       }
 
       try {
@@ -404,6 +411,7 @@ export const mediaStudioCommands = [
           quoted: msg,
         });
         console.log(`[!wm] Watermark diubah (${wm.packName} | ${wm.authorName}) -> ${replyJid.split('@')[0]}`);
+        return 'ok';
       } catch (err) {
         console.error('[Cmd:wm]', err?.message || err);
         await sender.sendText(
@@ -415,6 +423,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
+        return 'error';
       }
     },
   },
@@ -425,6 +434,7 @@ export const mediaStudioCommands = [
     usage: '`!toimg`',
     description: 'Ubah stiker menjadi gambar PNG',
     mediaJob: true,
+    doneEmoji: '🖼️',
     async execute({ sock, msg, replyJid, sender, logger, downloadMedia }) {
       const target = resolveTargetMedia(msg, ['sticker'], sock.user?.id);
       if (!target) {
@@ -438,7 +448,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
-        return;
+        return 'warn';
       }
 
       let workDir = null;
@@ -459,6 +469,7 @@ export const mediaStudioCommands = [
           quoted: msg,
         });
         console.log(`[!toimg] Stiker -> PNG terkirim -> ${replyJid.split('@')[0]}`);
+        return 'ok';
       } catch (err) {
         console.error('[Cmd:toimg]', err?.message || err);
         await sender.sendText(
@@ -470,6 +481,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
+        return 'error';
       } finally {
         await cleanupDir(workDir);
       }
@@ -482,6 +494,7 @@ export const mediaStudioCommands = [
     usage: '`!tovid` / `!togif`',
     description: 'Ubah stiker menjadi video MP4 atau GIF',
     mediaJob: true,
+    doneEmoji: '🎬',
     async execute({ sock, msg, replyJid, commandName, sender, logger, downloadMedia }) {
       const target = resolveTargetMedia(msg, ['sticker'], sock.user?.id);
       if (!target) {
@@ -495,7 +508,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
-        return;
+        return 'warn';
       }
 
       const asGif = commandName === 'togif';
@@ -519,6 +532,7 @@ export const mediaStudioCommands = [
           quoted: msg,
         });
         console.log(`[!${commandName}] Stiker -> MP4 terkirim -> ${replyJid.split('@')[0]}`);
+        return 'ok';
       } catch (err) {
         console.error(`[Cmd:${commandName}]`, err?.message || err);
         await sender.sendText(
@@ -530,6 +544,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
+        return 'error';
       } finally {
         await cleanupDir(workDir);
       }
@@ -542,6 +557,7 @@ export const mediaStudioCommands = [
     usage: '`!tomp3`',
     description: 'Ekstrak video atau voice note ke audio MP3',
     mediaJob: true,
+    doneEmoji: '🎵',
     async execute({ sock, msg, replyJid, sender, logger, downloadMedia }) {
       const target = resolveTargetMedia(msg, ['video', 'audio'], sock.user?.id);
       if (!target) {
@@ -555,7 +571,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
-        return;
+        return 'warn';
       }
 
       let workDir = null;
@@ -573,7 +589,7 @@ export const mediaStudioCommands = [
             formatNotice('PERHATIAN', 'Video tersebut tidak memiliki trek audio untuk diekstrak ke MP3.'),
             { quoted: msg },
           );
-          return;
+          return 'warn';
         }
 
         const { mp3Buffer, actualSeconds } = await convertMediaToMp3(inputPath, workDir, 600);
@@ -585,6 +601,7 @@ export const mediaStudioCommands = [
           quoted: msg,
         });
         console.log(`[!tomp3] Audio MP3 (${actualSeconds}s) terkirim -> ${replyJid.split('@')[0]}`);
+        return 'ok';
       } catch (err) {
         console.error('[Cmd:tomp3]', err?.message || err);
         await sender.sendText(
@@ -596,6 +613,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
+        return 'error';
       } finally {
         await cleanupDir(workDir);
       }
@@ -608,6 +626,7 @@ export const mediaStudioCommands = [
     usage: '`!tovn`',
     description: 'Ubah video atau audio menjadi voice note (PTT)',
     mediaJob: true,
+    doneEmoji: '🎙️',
     async execute({ sock, msg, replyJid, sender, logger, downloadMedia }) {
       const target = resolveTargetMedia(msg, ['video', 'audio'], sock.user?.id);
       if (!target) {
@@ -621,7 +640,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
-        return;
+        return 'warn';
       }
 
       let workDir = null;
@@ -639,7 +658,7 @@ export const mediaStudioCommands = [
             formatNotice('PERHATIAN', 'Video tersebut tidak memiliki suara untuk dijadikan voice note.'),
             { quoted: msg },
           );
-          return;
+          return 'warn';
         }
 
         const { opusBuffer, actualSeconds, waveform } = await convertMediaToVoiceNote(
@@ -656,6 +675,7 @@ export const mediaStudioCommands = [
           quoted: msg,
         });
         console.log(`[!tovn] Voice Note (${actualSeconds}s) terkirim -> ${replyJid.split('@')[0]}`);
+        return 'ok';
       } catch (err) {
         console.error('[Cmd:tovn]', err?.message || err);
         await sender.sendText(
@@ -667,6 +687,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
+        return 'error';
       } finally {
         await cleanupDir(workDir);
       }
@@ -679,6 +700,7 @@ export const mediaStudioCommands = [
     usage: '`!smeme Atas|Bawah`',
     description: 'Buat stiker meme dengan teks atas & bawah',
     mediaJob: true,
+    doneEmoji: '✨',
     async execute({ sock, msg, replyJid, argsText, sender, logger, downloadMedia }) {
       const target = resolveTargetMedia(msg, ['image', 'sticker'], sock.user?.id);
       const memeText = parseMemeArgs(argsText);
@@ -697,7 +719,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
-        return;
+        return 'warn';
       }
 
       let workDir = null;
@@ -726,6 +748,7 @@ export const mediaStudioCommands = [
           quoted: msg,
         });
         console.log(`[!smeme] Stiker meme terkirim -> ${replyJid.split('@')[0]}`);
+        return 'ok';
       } catch (err) {
         console.error('[Cmd:smeme]', err?.message || err);
         await sender.sendText(
@@ -737,6 +760,7 @@ export const mediaStudioCommands = [
           ),
           { quoted: msg },
         );
+        return 'error';
       } finally {
         await cleanupDir(workDir);
       }

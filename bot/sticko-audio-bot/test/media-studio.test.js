@@ -39,9 +39,12 @@ import {
 import {
   buildOffHoursAutoReply,
   createCommandRouter,
+  DEFAULT_ADMIN_NUMBERS,
   DEFAULT_BANNER_WEBP_PATH,
   extractCommandText,
   getOperatingScheduleStatus,
+  isAdminSender,
+  normalizeAdminPhoneDigits,
   parseBangCommand,
 } from '../commands/index.js';
 import {
@@ -434,6 +437,7 @@ test('end-to-end execution of ALL commands via real MediaSender & Baileys MEDIA_
     const uploadedRoutes = [];
     const relayed = [];
     const sentTexts = [];
+    const sentReactions = [];
     const cachedSent = new Map();
 
     const fakeSock = {
@@ -456,7 +460,11 @@ test('end-to-end execution of ALL commands via real MediaSender & Baileys MEDIA_
         const decoded = proto.Message.decode(encoded);
         relayed.push({ jid, messageId, payload, decoded, encoded });
       },
-      async sendMessage(jid, content, opts) {
+      async sendMessage(jid, content, opts = {}) {
+        if (content.react) {
+          sentReactions.push({ jid, emoji: content.react.text, msgId: content.react.key?.id });
+          return { key: { remoteJid: jid, id: `RCT_${sentReactions.length}` } };
+        }
         sentTexts.push({ jid, text: content.text, opts });
         return { key: { remoteJid: jid, id: opts.messageId }, message: { conversation: content.text } };
       },
@@ -572,6 +580,18 @@ test('end-to-end execution of ALL commands via real MediaSender & Baileys MEDIA_
 
     // Verify cached messages exist for every relayed & text message (E2EE retry readiness)
     assert.ok(cachedSent.size >= 14);
+
+    // Verify dynamic emoji reaction sequence (⏳ on start -> matching emoji when finished)
+    const reactionsFor = (jid, msgId) =>
+      sentReactions.filter((r) => r.jid === jid && r.msgId === msgId).map((r) => r.emoji);
+    assert.deepEqual(reactionsFor('62801@s.whatsapp.net', 'M1'), ['⏳', '✅']);
+    assert.deepEqual(reactionsFor('62802@s.whatsapp.net', 'VID_ID'), ['⏳', '🔊']);
+    assert.deepEqual(reactionsFor('62803@s.whatsapp.net', 'IMG_ID'), ['⏳', '✨']);
+    assert.deepEqual(reactionsFor('62806@s.whatsapp.net', 'TI1'), ['⏳', '🖼️']);
+    assert.deepEqual(reactionsFor('62807@s.whatsapp.net', 'TV1'), ['⏳', '🎬']);
+    assert.deepEqual(reactionsFor('62809@s.whatsapp.net', 'MP1'), ['⏳', '🎵']);
+    assert.deepEqual(reactionsFor('62810@s.whatsapp.net', 'VN1'), ['⏳', '🎙️']);
+    assert.deepEqual(reactionsFor('62811@s.whatsapp.net', 'IMG_ID'), ['⏳', '✨']);
 
     // 10. Verify burst throttle notifies politely after >6 commands in 10s (and never drops 2 sequential commands!)
     const burstUser = '62899';
@@ -762,4 +782,125 @@ test('wa-connection resolves freshest WA Web version with fallback & classifies 
   const d408 = classifyDisconnect({ error: { output: { statusCode: 408 }, message: 'Timed Out' } }, { attempt: 2 });
   assert.equal(d408.shouldReconnect, true);
   assert.equal(d408.errorMessage, 'Timed Out');
+});
+
+test('admin (083875674383) bypasses operating hours 24/7 while non-admins get off-hours reply & reactions adapt cleanly', async () => {
+  assert.equal(normalizeAdminPhoneDigits('083875674383'), '6283875674383');
+  assert.equal(normalizeAdminPhoneDigits('+62 838-7567-4383'), '6283875674383');
+  assert.equal(normalizeAdminPhoneDigits('6283875674383@s.whatsapp.net'), '6283875674383');
+  assert.equal(normalizeAdminPhoneDigits('120363000@g.us'), '');
+  assert.equal(normalizeAdminPhoneDigits('236271033172081@lid'), '');
+  assert.ok(DEFAULT_ADMIN_NUMBERS.includes('6283875674383'));
+
+  const sentTexts = [];
+  const sentReactions = [];
+  const offHoursWib = Date.UTC(2026, 0, 1, 5, 15, 0); // 12:15 WIB (outside 19:00-21:00 WIB)
+
+  const router = createCommandRouter({
+    now: () => offHoursWib,
+    sender: {
+      async sendText(_sock, jid, text) {
+        sentTexts.push({ jid, text });
+      },
+      async sendReaction(_sock, jid, msg, emoji) {
+        sentReactions.push({ jid, msgId: msg.key.id, emoji });
+      },
+    },
+    downloadMedia: async () => {
+      throw new Error('simulated download error');
+    },
+  });
+
+  // 1. Default admin (083875674383 -> 6283875674383) executes !menu outside active hours cleanly
+  const adminOk = await router.handleMessage({
+    sock: {},
+    msg: { key: { remoteJid: '6283875674383@s.whatsapp.net', id: 'ADM1', fromMe: false }, message: { conversation: '!menu' } },
+    replyJid: '6283875674383@s.whatsapp.net',
+    rawRemoteJid: '6283875674383@s.whatsapp.net',
+  });
+  assert.equal(adminOk, true);
+  assert.ok(sentTexts[0].text.includes('!sa'));
+  assert.deepEqual(
+    sentReactions.filter((r) => r.msgId === 'ADM1').map((r) => r.emoji),
+    ['⏳', '✅'],
+  );
+
+  // 2. Admin messaging via @lid with senderPn also bypasses operating hours
+  const adminLidOk = await router.handleMessage({
+    sock: {},
+    msg: {
+      key: { remoteJid: '9988776655@lid', senderPn: '6283875674383@s.whatsapp.net', id: 'ADM2', fromMe: false },
+      message: { conversation: '!status' },
+    },
+    replyJid: '6283875674383@s.whatsapp.net',
+    rawRemoteJid: '9988776655@lid',
+  });
+  assert.equal(adminLidOk, true);
+  assert.deepEqual(
+    sentReactions.filter((r) => r.msgId === 'ADM2').map((r) => r.emoji),
+    ['⏳', '✅'],
+  );
+
+  // 3. Admin sending !sa without media gets ⏳ -> ⚠️ (warn outcome)
+  await router.handleMessage({
+    sock: {},
+    msg: { key: { remoteJid: '6283875674383@s.whatsapp.net', id: 'ADM3', fromMe: false }, message: { conversation: '!sa' } },
+    replyJid: '6283875674383@s.whatsapp.net',
+    rawRemoteJid: '6283875674383@s.whatsapp.net',
+  });
+  assert.deepEqual(
+    sentReactions.filter((r) => r.msgId === 'ADM3').map((r) => r.emoji),
+    ['⏳', '⚠️'],
+  );
+
+  // 4. Admin triggering download failure gets ⏳ -> ❌ (error outcome)
+  await router.handleMessage({
+    sock: {},
+    msg: { key: { remoteJid: '6283875674383@s.whatsapp.net', id: 'ADM4', fromMe: false }, message: { videoMessage: { caption: '!sa', seconds: 3 } } },
+    replyJid: '6283875674383@s.whatsapp.net',
+    rawRemoteJid: '6283875674383@s.whatsapp.net',
+  });
+  assert.deepEqual(
+    sentReactions.filter((r) => r.msgId === 'ADM4').map((r) => r.emoji),
+    ['⏳', '❌'],
+  );
+
+  // 5. Non-admin user outside active hours is blocked with ⏰ reaction + off-hours notice
+  const nonAdminRes = await router.handleMessage({
+    sock: {},
+    msg: { key: { remoteJid: '6281234567890@s.whatsapp.net', id: 'USR1', fromMe: false }, message: { conversation: '!menu' } },
+    replyJid: '6281234567890@s.whatsapp.net',
+    rawRemoteJid: '6281234567890@s.whatsapp.net',
+  });
+  assert.equal(nonAdminRes, false);
+  assert.ok(sentTexts[sentTexts.length - 1].text.includes('DI LUAR JAM AKTIF'));
+  assert.deepEqual(
+    sentReactions.filter((r) => r.msgId === 'USR1').map((r) => r.emoji),
+    ['⏰'],
+  );
+
+  // Sanity check isAdminSender in groups (only participant matching admin counts, never group JID)
+  const adminSet = new Set(['6283875674383']);
+  assert.equal(
+    isAdminSender(
+      {
+        msg: { key: { remoteJid: '120363000@g.us', participant: '6283875674383@s.whatsapp.net' } },
+        replyJid: '120363000@g.us',
+        rawRemoteJid: '120363000@g.us',
+      },
+      adminSet,
+    ),
+    true,
+  );
+  assert.equal(
+    isAdminSender(
+      {
+        msg: { key: { remoteJid: '120363000@g.us', participant: '628999999999@s.whatsapp.net' } },
+        replyJid: '120363000@g.us',
+        rawRemoteJid: '120363000@g.us',
+      },
+      adminSet,
+    ),
+    false,
+  );
 });

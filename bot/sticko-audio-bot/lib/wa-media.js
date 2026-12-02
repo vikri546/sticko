@@ -336,6 +336,26 @@ export function createMediaSender({ rememberSentMessage }) {
     return relayTracked(sock, jid, { audioMessage: audioProto }, ptt ? 'PTT' : 'AUD');
   }
 
+  async function sendReaction(sock, jid, msg, emoji) {
+    if (!msg?.key?.id || typeof sock?.sendMessage !== 'function') return null;
+    const targetJid = msg.key.remoteJid || jid;
+    if (!targetJid) return null;
+    const reactKey = {
+      remoteJid: targetJid,
+      fromMe: Boolean(msg.key.fromMe),
+      id: msg.key.id,
+      ...(msg.key.participant ? { participant: msg.key.participant } : {}),
+    };
+    try {
+      return await sock.sendMessage(targetJid, {
+        react: { text: String(emoji || ''), key: reactKey },
+      });
+    } catch (err) {
+      console.warn('[ReactionSkipped]', err?.message || err);
+      return null;
+    }
+  }
+
   return {
     sendText,
     sendSticker,
@@ -343,5 +363,6 @@ export function createMediaSender({ rememberSentMessage }) {
     sendImage,
     sendVideo,
     sendAudio,
+    sendReaction,
   };
 }
