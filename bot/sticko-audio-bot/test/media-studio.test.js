@@ -690,11 +690,25 @@ test('convertVideoToAnimatedWebpBuffer keeps high visual fidelity (SSIM/PSNR) an
     assert.equal(isAnimatedWebp(portWebp), true);
     assert.ok(portWebp.byteLength <= 496 * 1024, `Portrait exceeded 496KB: ${portWebp.byteLength}`);
     const portQ = await measureQuality(portPath, portWebp, false);
-    assert.ok(portQ.fps >= 15, `Expected smooth >=15fps, got ${portQ.fps}fps`);
+    assert.ok(portQ.fps >= 20, `Expected smooth >=20fps (not choppy), got ${portQ.fps}fps`);
     assert.ok(portQ.ssim >= 0.86, `Expected crisp SSIM >=0.86, got ${portQ.ssim}`);
-    assert.ok(portQ.psnr >= 28.0, `Expected high PSNR >=28.0 dB, got ${portQ.psnr} dB`);
+    assert.ok(portQ.psnr >= 28.5, `Expected high PSNR >=28.5 dB, got ${portQ.psnr} dB`);
 
-    // 2. BT.709 1:1 full-square clip (guards against BT.709->BT.601 color shift from raw yuv420p)
+    // Verify ANMF NO_BLEND bit (0x02) is set so transparent moving frames never leave ghost trails
+    let offset = 12;
+    let checkedAnmf = 0;
+    while (offset + 8 <= portWebp.byteLength) {
+      const fourcc = portWebp.toString('ascii', offset, offset + 4);
+      const sz = portWebp.readUInt32LE(offset + 4);
+      if (fourcc === 'ANMF' && sz >= 16) {
+        assert.equal((portWebp[offset + 8 + 15] & 0x02) !== 0, true, 'ANMF NO_BLEND flag must be set');
+        checkedAnmf += 1;
+      }
+      offset += 8 + sz + (sz & 1);
+    }
+    assert.ok(checkedAnmf >= 100, `Expected >=100 ANMF frames, got ${checkedAnmf}`);
+
+    // 2. BT.709 1:1 full-square clip (guards against BT.709->BT.601 color shift & choppy FPS drops)
     const sqPath = path.join(workDir, 'bt709_sq4s.mp4');
     await execFileAsync('ffmpeg', [
       '-y', '-v', 'error',
@@ -709,6 +723,7 @@ test('convertVideoToAnimatedWebpBuffer keeps high visual fidelity (SSIM/PSNR) an
     assert.equal(isAnimatedWebp(sqWebp), true);
     assert.ok(sqWebp.byteLength <= 496 * 1024, `Square exceeded 496KB: ${sqWebp.byteLength}`);
     const sqQ = await measureQuality(sqPath, sqWebp, true);
+    assert.ok(sqQ.fps >= 20, `Expected smooth square >=20fps, got ${sqQ.fps}fps`);
     assert.ok(sqQ.ssim >= 0.85, `Expected accurate square SSIM >=0.85, got ${sqQ.ssim}`);
     assert.ok(sqQ.psnr >= 27.5, `Expected accurate BT.709 PSNR >=27.5 dB, got ${sqQ.psnr} dB`);
   } finally {

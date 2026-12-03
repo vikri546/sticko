@@ -1314,24 +1314,25 @@ class StickerImageProcessor {
     final overshoot = probeBytes.lengthInBytes / maxBytes;
     final safeTargetBytes = (maxBytes * 0.96).round();
 
-    int estimateQuality(int measuredBytes, int measuredQ, {int minQ = 52, int maxQ = 74}) {
+    int estimateQuality(int measuredBytes, int measuredQ, {int minQ = 22, int maxQ = 74}) {
       if (measuredBytes <= safeTargetBytes) return measuredQ.clamp(minQ, maxQ);
       final need = (measuredBytes - safeTargetBytes) / measuredBytes;
-      return (measuredQ - (need / 0.0095).round()).clamp(minQ, maxQ);
+      return (measuredQ - (need / 0.0085).round()).clamp(minQ, maxQ);
     }
 
-    if (overshoot <= 1.32) {
-      final q1 = estimateQuality(probeBytes.lengthInBytes, initialQuality, minQ: 54, maxQ: 66);
+    // Keep 100% native FPS at full crisp 512px as long as clean VP8 quality (q >= 24) fits
+    if (overshoot <= 1.75) {
+      final q1 = estimateQuality(probeBytes.lengthInBytes, initialQuality, minQ: 26, maxQ: 66);
       emitProgress(0.58, 'Mengoptimalkan kualitas WebP...');
-      final cand1 = encodeLossyWebp(fullAnim, quality: q1, method: 4, alphaQuality: 88);
+      final cand1 = encodeLossyWebp(fullAnim, quality: q1, method: 4, alphaQuality: 86);
       if (cand1.lengthInBytes < bestBytes.lengthInBytes) bestBytes = cand1;
       if (cand1.lengthInBytes <= maxBytes) {
         emitProgress(0.98, 'Menyelesaikan kompresi...');
         return toResult(cand1);
       }
-      if (cand1.lengthInBytes <= (maxBytes * 1.10).round() && q1 > 54) {
-        final q2 = estimateQuality(cand1.lengthInBytes, q1, minQ: 52, maxQ: q1 - 3);
-        final cand2 = encodeLossyWebp(fullAnim, quality: q2, method: 4, alphaQuality: 86);
+      if (cand1.lengthInBytes <= (maxBytes * 1.14).round() && q1 > 22) {
+        final q2 = estimateQuality(cand1.lengthInBytes, q1, minQ: 22, maxQ: q1 - 4);
+        final cand2 = encodeLossyWebp(fullAnim, quality: q2, method: 4, alphaQuality: 84);
         if (cand2.lengthInBytes < bestBytes.lengthInBytes) bestBytes = cand2;
         if (cand2.lengthInBytes <= maxBytes) {
           emitProgress(0.98, 'Menyelesaikan kompresi...');
@@ -1340,19 +1341,18 @@ class StickerImageProcessor {
       }
     }
 
-    // Step 2: Crisp FULL [displayBox] with smooth time-uniform FPS ladder & perceptual floor (q >= 52)
-    // Avoids blurry low-pass downscaling and VP8 macroblocking (q < 45) on typical 4-8s clips.
-    emitProgress(0.68, 'Menyeimbangkan ketajaman & FPS...');
+    // Step 2: Crisp FULL [displayBox] with smooth high-FPS ladder (24 -> 20 -> 18 -> 15 FPS from 30fps)
+    emitProgress(0.68, 'Menjaga kelancaran FPS & ketajaman...');
     final predictedRatio =
-        (safeTargetBytes / (probeBytes.lengthInBytes * 0.88)).clamp(0.32, 0.85);
-    const smoothRatios = [0.80, 0.67, 0.60, 0.53, 0.50, 0.40];
+        (safeTargetBytes / (probeBytes.lengthInBytes * 0.65)).clamp(0.45, 0.85);
+    const smoothRatios = [0.80, 0.67, 0.60, 0.50];
     bool startedSmooth = false;
     final triedCounts = <int>{frameImages.length};
 
     for (int i = 0; i < smoothRatios.length; i++) {
       final ratio = smoothRatios[i];
       final isLast = i == smoothRatios.length - 1;
-      if (!startedSmooth && ratio > predictedRatio * 1.12 && !isLast) continue;
+      if (!startedSmooth && ratio > predictedRatio * 1.15 && !isLast) continue;
       startedSmooth = true;
 
       final targetCount = (frameImages.length * ratio).round().clamp(2, 180);
@@ -1370,34 +1370,34 @@ class StickerImageProcessor {
         displayBox,
       );
       final estAtInitQ = (probeBytes.lengthInBytes * (targetCount / frameImages.length)).round();
-      final qTry = estimateQuality(estAtInitQ, initialQuality, minQ: 54, maxQ: 74);
-      final cand = encodeLossyWebp(crispAnim, quality: qTry, method: 4, alphaQuality: 86);
+      final qTry = estimateQuality(estAtInitQ, initialQuality, minQ: 26, maxQ: 72);
+      final cand = encodeLossyWebp(crispAnim, quality: qTry, method: 4, alphaQuality: 84);
       if (cand.lengthInBytes < bestBytes.lengthInBytes) bestBytes = cand;
       if (cand.lengthInBytes <= maxBytes) {
         emitProgress(0.98, 'Menyelesaikan kompresi...');
         return toResult(cand);
       }
-      if (cand.lengthInBytes <= (maxBytes * 1.14).round() && qTry > 54) {
+      if (cand.lengthInBytes <= (maxBytes * 1.16).round() && qTry > 22) {
         final qTrim =
-            (estimateQuality(cand.lengthInBytes, qTry, minQ: 52, maxQ: qTry - 3) - 1)
-                .clamp(52, qTry - 3);
-        final candTrim = encodeLossyWebp(crispAnim, quality: qTrim, method: 4, alphaQuality: 84);
+            (estimateQuality(cand.lengthInBytes, qTry, minQ: 22, maxQ: qTry - 4) - 2)
+                .clamp(22, qTry - 4);
+        final candTrim = encodeLossyWebp(crispAnim, quality: qTrim, method: 4, alphaQuality: 82);
         if (candTrim.lengthInBytes < bestBytes.lengthInBytes) bestBytes = candTrim;
         if (candTrim.lengthInBytes <= maxBytes) {
           emitProgress(0.98, 'Menyelesaikan kompresi...');
           return toResult(candTrim);
         }
       }
-      emitProgress(0.72 + (i + 1) / smoothRatios.length * 0.14, 'Menyeimbangkan ketajaman & FPS...');
+      emitProgress(0.72 + (i + 1) / smoothRatios.length * 0.14, 'Menjaga kelancaran FPS & ketajaman...');
     }
 
-    // Step 3: Extreme 8-10s high-entropy clips — gentle softWorkBox (448 -> 384 -> 320) & smooth FPS
+    // Step 3: Dense 7-10s clips — prefer smooth 18->15 FPS with gentle softWorkBox before dropping to 12 FPS
     emitProgress(0.88, 'Menyesuaikan ukuran < 500 KB...');
     for (final plan in const [
-      (ratio: 0.40, maxCap: 120, workBox: 448, q1: 54, q2: 46),
-      (ratio: 0.34, maxCap: 100, workBox: 448, q1: 50, q2: 42),
-      (ratio: 0.34, maxCap: 96, workBox: 384, q1: 44, q2: 36),
-      (ratio: 0.28, maxCap: 76, workBox: 352, q1: 38, q2: 28),
+      (ratio: 0.67, maxCap: 160, workBox: 416, q1: 28, q2: 20),
+      (ratio: 0.60, maxCap: 144, workBox: 416, q1: 26, q2: 20),
+      (ratio: 0.50, maxCap: 120, workBox: 384, q1: 26, q2: 18),
+      (ratio: 0.40, maxCap: 96, workBox: 352, q1: 24, q2: 16),
     ]) {
       final targetCount =
           (frameImages.length * plan.ratio).round().clamp(2, plan.maxCap);
@@ -1916,24 +1916,24 @@ class StickerImageProcessor {
     final overshoot = probeBytes.lengthInBytes / maxBytes;
     final safeTargetBytes = (maxBytes * 0.96).round();
 
-    int estimateQuality(int measuredBytes, int measuredQ, {int minQ = 52, int maxQ = 72}) {
+    int estimateQuality(int measuredBytes, int measuredQ, {int minQ = 22, int maxQ = 72}) {
       if (measuredBytes <= safeTargetBytes) return measuredQ.clamp(minQ, maxQ);
       final need = (measuredBytes - safeTargetBytes) / measuredBytes;
-      return (measuredQ - (need / 0.0095).round()).clamp(minQ, maxQ);
+      return (measuredQ - (need / 0.0085).round()).clamp(minQ, maxQ);
     }
 
-    if (overshoot <= 1.32) {
-      final q1 = estimateQuality(probeBytes.lengthInBytes, initialQ, minQ: 54, maxQ: 64);
+    if (overshoot <= 1.75) {
+      final q1 = estimateQuality(probeBytes.lengthInBytes, initialQ, minQ: 26, maxQ: 64);
       emitProgress(0.58, 'Mengoptimalkan kualitas stiker...');
-      final enc1 = encodeAnim(fullFrames, durations, q1, 3, 86);
+      final enc1 = encodeAnim(fullFrames, durations, q1, 3, 84);
       if (enc1.lengthInBytes < bestBytes.lengthInBytes) bestBytes = enc1;
       if (enc1.lengthInBytes <= maxBytes) {
         emitProgress(0.98, 'Menyelesaikan penyimpanan...');
         return enc1;
       }
-      if (enc1.lengthInBytes <= (maxBytes * 1.10).round() && q1 > 54) {
-        final q2 = estimateQuality(enc1.lengthInBytes, q1, minQ: 52, maxQ: q1 - 3);
-        final enc2 = encodeAnim(fullFrames, durations, q2, 3, 84);
+      if (enc1.lengthInBytes <= (maxBytes * 1.14).round() && q1 > 22) {
+        final q2 = estimateQuality(enc1.lengthInBytes, q1, minQ: 22, maxQ: q1 - 4);
+        final enc2 = encodeAnim(fullFrames, durations, q2, 3, 82);
         if (enc2.lengthInBytes < bestBytes.lengthInBytes) bestBytes = enc2;
         if (enc2.lengthInBytes <= maxBytes) {
           emitProgress(0.98, 'Menyelesaikan penyimpanan...');
@@ -1942,18 +1942,18 @@ class StickerImageProcessor {
       }
     }
 
-    // Step 2: Crisp FULL 512x512 edge-to-edge with smooth predicted FPS resampling (q >= 52)
-    emitProgress(0.68, 'Menyeimbangkan ketajaman & FPS...');
+    // Step 2: Crisp FULL 512x512 edge-to-edge with smooth high-FPS ladder (24 -> 20 -> 18 -> 15 FPS)
+    emitProgress(0.68, 'Menjaga kelancaran FPS & ketajaman...');
     final predictedRatio =
-        (safeTargetBytes / (probeBytes.lengthInBytes * 0.88)).clamp(0.32, 0.85);
-    const smoothRatios = [0.80, 0.67, 0.60, 0.50, 0.40];
+        (safeTargetBytes / (probeBytes.lengthInBytes * 0.65)).clamp(0.45, 0.85);
+    const smoothRatios = [0.80, 0.67, 0.60, 0.50];
     bool startedSmooth = false;
     final triedCounts = <int>{fullFrames.length};
 
     for (int i = 0; i < smoothRatios.length; i++) {
       final ratio = smoothRatios[i];
       final isLast = i == smoothRatios.length - 1;
-      if (!startedSmooth && ratio > predictedRatio * 1.12 && !isLast) continue;
+      if (!startedSmooth && ratio > predictedRatio * 1.15 && !isLast) continue;
       startedSmooth = true;
 
       final targetCount = (fullFrames.length * ratio).round().clamp(2, 160);
@@ -1961,22 +1961,22 @@ class StickerImageProcessor {
 
       final resampled = _resampleGenericUniformly(fullFrames, durations, targetCount, 10000);
       final estAtInitQ = (probeBytes.lengthInBytes * (targetCount / fullFrames.length)).round();
-      final qTry = estimateQuality(estAtInitQ, initialQ, minQ: 52, maxQ: 72);
-      final encoded = encodeAnim(resampled.items, resampled.durations, qTry, 3, 85);
+      final qTry = estimateQuality(estAtInitQ, initialQ, minQ: 24, maxQ: 70);
+      final encoded = encodeAnim(resampled.items, resampled.durations, qTry, 3, 84);
       if (encoded.lengthInBytes < bestBytes.lengthInBytes) bestBytes = encoded;
       if (encoded.lengthInBytes <= maxBytes) {
         emitProgress(0.98, 'Menyelesaikan penyimpanan...');
         return encoded;
       }
-      emitProgress(0.72 + (i + 1) / smoothRatios.length * 0.12, 'Menyeimbangkan ketajaman & FPS...');
+      emitProgress(0.72 + (i + 1) / smoothRatios.length * 0.12, 'Menjaga kelancaran FPS & ketajaman...');
     }
 
-    // Step 3: Extreme dense clips — gentle soft downscale STILL full 512x512 edge-to-edge
+    // Step 3: Dense clips — preserve smooth FPS with gentle soft downscale, STILL full 512x512 edge-to-edge
     emitProgress(0.86, 'Menyesuaikan ukuran < 500 KB...');
     for (final plan in const [
-      (workDim: 448, ratio: 0.42, q1: 50, q2: 42),
-      (workDim: 368, ratio: 0.36, q1: 42, q2: 30),
-      (workDim: 288, ratio: 0.32, q1: 28, q2: 16),
+      (workDim: 416, ratio: 0.60, q1: 28, q2: 20),
+      (workDim: 368, ratio: 0.50, q1: 26, q2: 18),
+      (workDim: 288, ratio: 0.40, q1: 24, q2: 14),
     ]) {
       final softFrames = renderTransformedFrames(plan.workDim);
       final targetCount = (softFrames.length * plan.ratio).round().clamp(2, softFrames.length);
@@ -1991,18 +1991,27 @@ class StickerImageProcessor {
       }
     }
 
-    final fallbackFrames = renderTransformedFrames(224);
-    final fallbackCount =
-        (fallbackFrames.length * (maxBytes / bestBytes.lengthInBytes * 0.75))
-            .round()
-            .clamp(2, math.min(24, fallbackFrames.length))
-            .toInt();
-    final capped = _resampleGenericUniformly(
-      fallbackFrames,
-      durations,
-      fallbackCount,
-      10000,
-    );
-    return encodeAnim(capped.items, capped.durations, 12, 3, 64);
+    final fallbackFrames = renderTransformedFrames(200);
+    int fallbackCount = (fallbackFrames.length * (maxBytes / bestBytes.lengthInBytes * 0.72))
+        .round()
+        .clamp(2, math.min(24, fallbackFrames.length))
+        .toInt();
+    for (int attempt = 0; attempt < 4; attempt++) {
+      final capped = _resampleGenericUniformly(
+        fallbackFrames,
+        durations,
+        fallbackCount,
+        10000,
+      );
+      final encoded = encodeAnim(capped.items, capped.durations, 10, 3, 60);
+      if (encoded.lengthInBytes < bestBytes.lengthInBytes) bestBytes = encoded;
+      if (encoded.lengthInBytes <= maxBytes || fallbackCount <= 2) {
+        return encoded;
+      }
+      fallbackCount = (fallbackCount * (maxBytes / encoded.lengthInBytes * 0.85))
+          .floor()
+          .clamp(2, fallbackCount - 1);
+    }
+    return bestBytes;
   }
 }
