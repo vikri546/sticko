@@ -297,6 +297,7 @@ async function encodeAnimatedStickerPass({
   scale,
   q,
   compressionLevel = 6,
+  preset = 'picture',
   isFullSquare = false,
 }) {
   const outPath = path.join(
@@ -304,18 +305,21 @@ async function encodeAnimatedStickerPass({
     `sticker_${Math.round(fps)}fps_${scale}_${q}_${Date.now()}_${Math.floor(Math.random() * 1000)}.webp`,
   );
   // Always preserve full 512px display size (never shrink into a small floating box with thick padding).
-  // When `scale < 512`, apply low-pass downsample -> bilinear stretch back to 512 so WebP stays compact.
+  // Use `bgra`/`rgba` + `accurate_rnd+full_chroma_int` so BT.709 videos never suffer BT.601 color shift,
+  // and `bicubic` (not blurry `bilinear`) when gentle fallback downscale is needed for dense 8-10s clips.
+  const crispFlags = 'lanczos+accurate_rnd+full_chroma_int';
+  const softUpFlags = 'bicubic+accurate_rnd+full_chroma_int';
   let vf;
   if (isFullSquare) {
     vf =
       scale >= 512
-        ? `fps=${fps},scale=512:512:flags=lanczos,format=yuv420p`
-        : `fps=${fps},scale=${scale}:${scale}:flags=area,scale=512:512:flags=bilinear,format=yuv420p`;
+        ? `fps=${fps},scale=512:512:flags=${crispFlags},format=bgra`
+        : `fps=${fps},scale=${scale}:${scale}:flags=area,scale=512:512:flags=${softUpFlags},format=bgra`;
   } else {
     vf =
       scale >= 512
-        ? `fps=${fps},scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`
-        : `fps=${fps},scale=${scale}:${scale}:force_original_aspect_ratio=decrease:flags=area,scale=512:512:force_original_aspect_ratio=decrease:flags=bilinear,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`;
+        ? `fps=${fps},scale=512:512:force_original_aspect_ratio=decrease:flags=${crispFlags},format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`
+        : `fps=${fps},scale=${scale}:${scale}:force_original_aspect_ratio=decrease:flags=area,scale=512:512:force_original_aspect_ratio=decrease:flags=${softUpFlags},format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`;
   }
 
   await runBin('ffmpeg', [
@@ -338,14 +342,25 @@ async function encodeAnimatedStickerPass({
     '-loop',
     '0',
     '-preset',
-    'default',
+    preset,
     outPath,
   ]);
   return fs.promises.readFile(outPath);
 }
 
-// Preserves original video FPS (up to 30fps) & sharpness using `libwebp_anim` inter-frame compression.
-// Prioritizes quality/scale tuning at 100% original FPS before ever gently stepping FPS down.
+// Empirical libwebp_anim size sensitivity is ~0.95% per quality point in the crisp q=50..75 band.
+// Keeping q >= 52 avoids VP8 macroblocking & accumulated inter-frame drift that craters PSNR below q=48.
+function estimateWebpQualityForBudget(measuredBytes, measuredQ, targetBytes, minQ = 52, maxQ = 75) {
+  if (!Number.isFinite(measuredBytes) || measuredBytes <= targetBytes) {
+    return Math.min(maxQ, Math.max(minQ, Math.round(measuredQ)));
+  }
+  const neededReduction = (measuredBytes - targetBytes) / measuredBytes;
+  const est = Math.round(measuredQ - neededReduction / 0.0095);
+  return Math.min(maxQ, Math.max(minQ, est));
+}
+
+// Balances crisp visual quality (full 512px, q >= 52, accurate BT.709->RGB colors) with the highest
+// smooth FPS that fits under WhatsApp's 500 KB animated sticker ceiling (`ANIMATED_STICKER_MAX_BYTES`).
 export async function convertVideoToAnimatedWebpBuffer(inputPath, workDir) {
   const [info, codec] = await Promise.all([
     probeMediaInfo(inputPath),
@@ -354,90 +369,97 @@ export async function convertVideoToAnimatedWebpBuffer(inputPath, workDir) {
   const baseFps = resolveTargetStickerFps(info.fps);
   const aspect = info.width > 0 && info.height > 0 ? info.width / info.height : 0;
   const isFullSquare = aspect >= 0.96 && aspect <= 1.04;
+  const safeTargetBytes = Math.floor(ANIMATED_STICKER_MAX_BYTES * 0.97);
 
-  // Pass 1: 100% original FPS at full 512px & high quality (fits most normal clips in a single pass!)
-  const probeBuf = await encodeAnimatedStickerPass({
-    inputPath,
-    workDir,
-    codec,
-    fps: baseFps,
-    scale: 512,
-    q: 75,
-    compressionLevel: 6,
-    isFullSquare,
-  });
+  let bestBuf = null;
+  const triedKeys = new Set();
+
+  const runPass = async (fps, scale, q) => {
+    const roundedFps = Number(fps.toFixed(2));
+    const key = `${roundedFps}_${scale}_${q}`;
+    if (triedKeys.has(key)) return null;
+    triedKeys.add(key);
+
+    const buf = await encodeAnimatedStickerPass({
+      inputPath,
+      workDir,
+      codec,
+      fps: roundedFps,
+      scale,
+      q,
+      compressionLevel: 6,
+      preset: 'picture',
+      isFullSquare,
+    });
+    if (!bestBuf || buf.byteLength < bestBuf.byteLength) {
+      bestBuf = buf;
+    }
+    return buf;
+  };
+
+  // Pass 1: 100% native FPS at full 512px & crisp q=75 (fits short/clean clips in a single pass!)
+  const probeBuf = await runPass(baseFps, 512, 75);
   if (probeBuf.byteLength <= ANIMATED_STICKER_MAX_BYTES) {
     return probeBuf;
   }
 
-  let bestBuf = probeBuf;
   const overshoot = probeBuf.byteLength / ANIMATED_STICKER_MAX_BYTES;
+  const smoothFpsTiers = [24, 20, 18, 16, 15, 12].filter((f) => f < baseFps);
 
-  // Stage 1: Keep 100% original FPS at full 512px, adapt quality based on overshoot
-  const stage1Qualities =
-    overshoot <= 1.45 ? [58, 42, 28] : overshoot <= 2.3 ? [42, 26] : [24];
-  for (const q of stage1Qualities) {
-    const buf = await encodeAnimatedStickerPass({
-      inputPath,
-      workDir,
-      codec,
-      fps: baseFps,
-      scale: 512,
-      q,
-      compressionLevel: 6,
-      isFullSquare,
-    });
-    if (buf.byteLength < bestBuf.byteLength) bestBuf = buf;
-    if (buf.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf;
+  // Stage 1: Keep 100% native FPS at full 512px ONLY while quality stays above the q >= 52 cliff
+  const stage1MaxOvershoot = smoothFpsTiers.length === 0 ? 1.42 : 1.3;
+  if (overshoot <= stage1MaxOvershoot) {
+    const q1 = estimateWebpQualityForBudget(probeBuf.byteLength, 75, safeTargetBytes, 54, 68);
+    const buf1 = await runPass(baseFps, 512, q1);
+    if (buf1 && buf1.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf1;
+
+    if (buf1 && buf1.byteLength <= ANIMATED_STICKER_MAX_BYTES * 1.1 && q1 > 54) {
+      const qTrim = estimateWebpQualityForBudget(buf1.byteLength, q1, safeTargetBytes, 52, q1 - 3);
+      const buf2 = await runPass(baseFps, 512, qTrim);
+      if (buf2 && buf2.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf2;
+    }
   }
 
-  // Stage 2: STILL 100% original FPS & full 512px display size — low-pass soften detail before touching FPS
-  const stage2Plans =
-    overshoot <= 2.5
-      ? [
-          { scale: 416, q: 46 },
-          { scale: 352, q: 34 },
-          { scale: 288, q: 24 },
-        ]
-      : [
-          { scale: 352, q: 32 },
-          { scale: 288, q: 22 },
-        ];
-  for (const plan of stage2Plans) {
-    const buf = await encodeAnimatedStickerPass({
-      inputPath,
-      workDir,
-      codec,
-      fps: baseFps,
-      scale: plan.scale,
-      q: plan.q,
-      compressionLevel: 6,
-      isFullSquare,
-    });
-    if (buf.byteLength < bestBuf.byteLength) bestBuf = buf;
-    if (buf.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf;
+  // Stage 2: Full crisp 512px with predicted smooth FPS ladder & perceptual quality floor (q >= 52).
+  // Predict highest FPS fitting safeTargetBytes at crisp q=62 (~0.88x of q=75) to avoid wasted passes.
+  const predictedFps = (baseFps * safeTargetBytes) / (probeBuf.byteLength * 0.88);
+  let started = false;
+  for (let i = 0; i < smoothFpsTiers.length; i++) {
+    const fps = smoothFpsTiers[i];
+    const isLastTier = i === smoothFpsTiers.length - 1;
+    if (!started && fps > predictedFps * 1.1 && !isLastTier) {
+      continue;
+    }
+    started = true;
+
+    const estQ75Bytes = probeBuf.byteLength * (fps / baseFps);
+    const qTry = estimateWebpQualityForBudget(estQ75Bytes, 75, safeTargetBytes, 54, 75);
+    const buf = await runPass(fps, 512, qTry);
+    if (buf && buf.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf;
+
+    // If barely over budget and still have crisp quality headroom >= 52, trim q once at the same FPS
+    if (buf && buf.byteLength <= ANIMATED_STICKER_MAX_BYTES * 1.14 && qTry > 54) {
+      const qTrim = Math.max(
+        52,
+        Math.min(qTry - 3, estimateWebpQualityForBudget(buf.byteLength, qTry, safeTargetBytes, 52, qTry - 3) - 1),
+      );
+      const bufTrim = await runPass(fps, 512, qTrim);
+      if (bufTrim && bufTrim.byteLength <= ANIMATED_STICKER_MAX_BYTES) return bufTrim;
+    }
   }
 
-  // Stage 3: Last resort for ultra-dense full-motion 8–10s clips — gradual FPS reduction, still full 512px
+  // Stage 3: Extreme 8-10s high-motion clips — gentle bicubic scale & smooth 12->8 FPS, preserving sharpness
   const stage3Plans = [
-    { fps: Math.min(baseFps, 20), scale: 352, q: 28 },
-    { fps: Math.min(baseFps, 16), scale: 304, q: 24 },
-    { fps: Math.min(baseFps, 14), scale: 272, q: 18 },
-    { fps: Math.min(baseFps, 12), scale: 240, q: 14 },
+    { fps: Math.min(baseFps, 12), scale: 448, q: 54 },
+    { fps: Math.min(baseFps, 10), scale: 512, q: 58 },
+    { fps: Math.min(baseFps, 10), scale: 448, q: 50 },
+    { fps: Math.min(baseFps, 10), scale: 384, q: 44 },
+    { fps: Math.min(baseFps, 8), scale: 384, q: 40 },
+    { fps: Math.min(baseFps, 8), scale: 320, q: 30 },
   ];
   for (const plan of stage3Plans) {
-    const buf = await encodeAnimatedStickerPass({
-      inputPath,
-      workDir,
-      codec,
-      fps: plan.fps,
-      scale: plan.scale,
-      q: plan.q,
-      compressionLevel: 6,
-      isFullSquare,
-    });
-    if (buf.byteLength < bestBuf.byteLength) bestBuf = buf;
-    if (buf.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf;
+    const buf = await runPass(plan.fps, plan.scale, plan.q);
+    if (buf && buf.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf;
   }
 
   return bestBuf;

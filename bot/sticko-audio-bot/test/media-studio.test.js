@@ -641,6 +641,81 @@ test('convertVideoToAnimatedWebpBuffer preserves native 30 FPS smoothness under 
   }
 });
 
+test('convertVideoToAnimatedWebpBuffer keeps high visual fidelity (SSIM/PSNR) and accurate BT.709 color under 500 KB', async () => {
+  const workDir = await createTempWorkDir();
+  try {
+    const measureQuality = async (srcPath, webpBuf, isSquare) => {
+      const outPath = path.join(workDir, `q_${isSquare ? 'sq' : 'port'}.webp`);
+      const decPath = path.join(workDir, `dec_${isSquare ? 'sq' : 'port'}.nut`);
+      const refPath = path.join(workDir, `ref_${isSquare ? 'sq' : 'port'}.nut`);
+      await fs.promises.writeFile(outPath, webpBuf);
+
+      const { frames } = extractAnimatedWebpFrames(webpBuf);
+      const totalMs = frames.reduce((acc, f) => acc + f.durationMs, 0);
+      const fps = Math.round((frames.length * 1000) / Math.max(totalMs, 1));
+
+      await execFileAsync('ffmpeg', [
+        '-y', '-v', 'error', '-i', outPath, '-fps_mode', 'passthrough',
+        '-vf', 'format=rgb24', '-c:v', 'rawvideo', decPath,
+      ]);
+      const refVf = isSquare
+        ? `fps=${fps},scale=512:512:flags=lanczos+accurate_rnd+full_chroma_int,format=rgb24`
+        : `fps=${fps},scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos+accurate_rnd+full_chroma_int,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000,format=rgb24`;
+      await execFileAsync('ffmpeg', [
+        '-y', '-v', 'error', '-i', srcPath, '-t', '10',
+        '-vf', refVf, '-c:v', 'rawvideo', refPath,
+      ]);
+      const { stderr } = await execFileAsync('ffmpeg', [
+        '-v', 'info', '-i', decPath, '-i', refPath,
+        '-filter_complex', '[0:v]setpts=N/TB,split[a1][a2];[1:v]setpts=N/TB,split[b1][b2];[a1][b1]ssim;[a2][b2]psnr',
+        '-f', 'null', '-',
+      ]);
+      const ssim = Number((stderr.match(/SSIM.*All:([0-9.]+)/) || [])[1] || 0);
+      const psnr = Number((stderr.match(/PSNR.*average:([0-9.]+)/) || [])[1] || 0);
+      return { fps, ssim, psnr };
+    };
+
+    // 1. Realistic 6s 30fps BT.709 portrait clip (old 30fps-at-all-costs ladder collapsed to ~16.6 dB / 0.72 SSIM)
+    const portPath = path.join(workDir, 'bt709_port6s.mp4');
+    await execFileAsync('ffmpeg', [
+      '-y', '-v', 'error',
+      '-f', 'lavfi', '-i', 'smptehdbars=size=540x960:rate=30:duration=6',
+      '-f', 'lavfi', '-i', 'testsrc2=size=540x960:rate=30:duration=6',
+      '-filter_complex', "[0:v][1:v]blend=all_expr='A*(0.5+0.4*sin(T*2+X/120))+B*(0.5-0.4*sin(T*2+X/120))',format=yuv420p",
+      '-c:v', 'libx264', '-crf', '23', '-pix_fmt', 'yuv420p',
+      '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
+      portPath,
+    ]);
+    const portWebp = await convertVideoToAnimatedWebpBuffer(portPath, workDir);
+    assert.equal(isAnimatedWebp(portWebp), true);
+    assert.ok(portWebp.byteLength <= 496 * 1024, `Portrait exceeded 496KB: ${portWebp.byteLength}`);
+    const portQ = await measureQuality(portPath, portWebp, false);
+    assert.ok(portQ.fps >= 15, `Expected smooth >=15fps, got ${portQ.fps}fps`);
+    assert.ok(portQ.ssim >= 0.86, `Expected crisp SSIM >=0.86, got ${portQ.ssim}`);
+    assert.ok(portQ.psnr >= 28.0, `Expected high PSNR >=28.0 dB, got ${portQ.psnr} dB`);
+
+    // 2. BT.709 1:1 full-square clip (guards against BT.709->BT.601 color shift from raw yuv420p)
+    const sqPath = path.join(workDir, 'bt709_sq4s.mp4');
+    await execFileAsync('ffmpeg', [
+      '-y', '-v', 'error',
+      '-f', 'lavfi', '-i', 'smptehdbars=size=720x720:rate=30:duration=4',
+      '-f', 'lavfi', '-i', 'testsrc2=size=720x720:rate=30:duration=4',
+      '-filter_complex', "[0:v][1:v]blend=all_expr='A*(0.5+0.4*sin(T*2+X/120))+B*(0.5-0.4*sin(T*2+X/120))',format=yuv420p",
+      '-c:v', 'libx264', '-crf', '23', '-pix_fmt', 'yuv420p',
+      '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
+      sqPath,
+    ]);
+    const sqWebp = await convertVideoToAnimatedWebpBuffer(sqPath, workDir);
+    assert.equal(isAnimatedWebp(sqWebp), true);
+    assert.ok(sqWebp.byteLength <= 496 * 1024, `Square exceeded 496KB: ${sqWebp.byteLength}`);
+    const sqQ = await measureQuality(sqPath, sqWebp, true);
+    assert.ok(sqQ.ssim >= 0.85, `Expected accurate square SSIM >=0.85, got ${sqQ.ssim}`);
+    assert.ok(sqQ.psnr >= 27.5, `Expected accurate BT.709 PSNR >=27.5 dB, got ${sqQ.psnr} dB`);
+  } finally {
+    await cleanupDir(workDir);
+  }
+});
+
 test('operating hours (19:00-21:00 WIB) auto-reply outside active hours without downloading media', async () => {
   // Boundary checks (WIB = UTC+7)
   assert.equal(getOperatingScheduleStatus(Date.UTC(2026, 0, 1, 11, 59, 0)).isActive, false); // 18:59 WIB
