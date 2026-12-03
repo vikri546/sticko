@@ -860,6 +860,7 @@ void main() {
         expect(find.text('Jam Aktif Chatbot'), findsOneWidget);
         expect(find.textContaining('19:00'), findsOneWidget);
         expect(find.textContaining('21:00'), findsOneWidget);
+        expect(find.textContaining('aplikasi Sticko'), findsOneWidget);
         expect(find.text('Tidak'), findsOneWidget);
         expect(find.text('Ya, Lanjutkan'), findsOneWidget);
 

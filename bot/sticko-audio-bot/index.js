@@ -766,6 +766,7 @@ const server = http.createServer(async (req, res) => {
       studioCommands: commandRouter.getCommandNames().length,
       activeHours: sched.activeHoursLabel,
       withinActiveHours: sched.isActive,
+      appAudioBridgeActive: isWaConnected,
       waVersion: waVersionCache.version ? waVersionCache.version.join('.') : null,
       lastDisconnect: lastDisconnectInfo,
     });

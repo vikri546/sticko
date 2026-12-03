@@ -237,7 +237,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         SizedBox(height: 2),
                         Text(
-                          'Aktif setiap hari pukul 19:00 – 21:00 WIB (7:00 PM – 9:00 PM). Di luar jam tersebut chatbot sedang offline/istirahat.',
+                          'Perintah chat aktif setiap hari pukul 19:00 – 21:00 WIB (7:00 PM – 9:00 PM). Di luar jam tersebut, pembuatan & kirim Stiker Audio tetap bisa dilakukan langsung lewat aplikasi Sticko.',
                           style: TextStyle(fontSize: 12, height: 1.4),
                         ),
                       ],

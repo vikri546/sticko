@@ -38,6 +38,7 @@ import {
 } from '../lib/wa-connection.js';
 import {
   buildOffHoursAutoReply,
+  buildOffHoursStickoAppReply,
   createCommandRouter,
   DEFAULT_ADMIN_NUMBERS,
   DEFAULT_BANNER_WEBP_PATH,
@@ -663,7 +664,8 @@ test('operating hours (19:00-21:00 WIB) auto-reply outside active hours without 
     },
   });
 
-  // 1. !menu outside active hours triggers clean emoji-free off-hours auto-reply
+  // 1. !menu outside active hours triggers 2 clean emoji-free messages:
+  //    (1) Off-hours notice, (2) Sticko App alternative for Stiker Audio
   const res1 = await router.handleMessage({
     sock: {},
     msg: { key: { remoteJid: '628777@s.whatsapp.net', id: 'OH1', fromMe: false }, message: { conversation: '!menu' } },
@@ -671,11 +673,16 @@ test('operating hours (19:00-21:00 WIB) auto-reply outside active hours without 
     rawRemoteJid: '628777@s.whatsapp.net',
   });
   assert.equal(res1, false);
-  assert.equal(sentTexts.length, 1);
+  assert.equal(sentTexts.length, 2);
   assert.ok(sentTexts[0].text.includes('DI LUAR JAM AKTIF'));
   assert.ok(sentTexts[0].text.includes('19:00 - 21:00 WIB (7 PM - 9 PM)'));
   assert.ok(sentTexts[0].text.includes('12:30 WIB'));
   assert.equal(/\p{Extended_Pictographic}/u.test(sentTexts[0].text), false);
+
+  assert.ok(sentTexts[1].text.includes('APLIKASI STICKO'));
+  assert.ok(sentTexts[1].text.includes('Stiker Audio'));
+  assert.ok(sentTexts[1].text.includes('Kirim Stiker Bersuara via Bot WA'));
+  assert.equal(/\p{Extended_Pictographic}/u.test(sentTexts[1].text), false);
 
   // 2. Immediate follow-up !sa inside cooldown is suppressed and NEVER downloads media
   const res2 = await router.handleMessage({
@@ -686,9 +693,9 @@ test('operating hours (19:00-21:00 WIB) auto-reply outside active hours without 
   });
   assert.equal(res2, false);
   assert.equal(downloadCalls, 0);
-  assert.equal(sentTexts.length, 1);
+  assert.equal(sentTexts.length, 2);
 
-  // 3. After cooldown elapses (61s), off-hours auto-reply triggers again cleanly
+  // 3. After cooldown elapses (61s), both off-hours messages trigger again cleanly
   mockNow += 61_000;
   await router.handleMessage({
     sock: {},
@@ -696,7 +703,7 @@ test('operating hours (19:00-21:00 WIB) auto-reply outside active hours without 
     replyJid: '628777@s.whatsapp.net',
     rawRemoteJid: '628777@s.whatsapp.net',
   });
-  assert.equal(sentTexts.length, 2);
+  assert.equal(sentTexts.length, 4);
 
   // 4. Plain chat without `!` outside active hours is still ignored
   await router.handleMessage({
@@ -705,12 +712,15 @@ test('operating hours (19:00-21:00 WIB) auto-reply outside active hours without 
     replyJid: '628888@s.whatsapp.net',
     rawRemoteJid: '628888@s.whatsapp.net',
   });
-  assert.equal(sentTexts.length, 2);
+  assert.equal(sentTexts.length, 4);
 
-  // Direct helper check
+  // Direct helper checks
   const sampleReply = buildOffHoursAutoReply(Date.UTC(2026, 0, 1, 14, 15, 0));
   assert.ok(sampleReply.includes('21:15 WIB'));
   assert.equal(/\p{Extended_Pictographic}/u.test(sampleReply), false);
+  const sampleAppReply = buildOffHoursStickoAppReply();
+  assert.ok(sampleAppReply.includes('APLIKASI STICKO'));
+  assert.equal(/\p{Extended_Pictographic}/u.test(sampleAppReply), false);
 });
 
 test('wa-connection resolves freshest WA Web version with fallback & classifies all disconnect codes cleanly', async () => {
@@ -869,7 +879,7 @@ test('admin (083875674383) bypasses operating hours 24/7 while non-admins get of
     ['⏳', '❌'],
   );
 
-  // 5. Non-admin user outside active hours is blocked with ⏰ reaction + off-hours notice
+  // 5. Non-admin user outside active hours is blocked with ⏰ reaction + 2 off-hours messages
   const nonAdminRes = await router.handleMessage({
     sock: {},
     msg: { key: { remoteJid: '6281234567890@s.whatsapp.net', id: 'USR1', fromMe: false }, message: { conversation: '!menu' } },
@@ -877,7 +887,8 @@ test('admin (083875674383) bypasses operating hours 24/7 while non-admins get of
     rawRemoteJid: '6281234567890@s.whatsapp.net',
   });
   assert.equal(nonAdminRes, false);
-  assert.ok(sentTexts[sentTexts.length - 1].text.includes('DI LUAR JAM AKTIF'));
+  assert.ok(sentTexts[sentTexts.length - 2].text.includes('DI LUAR JAM AKTIF'));
+  assert.ok(sentTexts[sentTexts.length - 1].text.includes('APLIKASI STICKO'));
   assert.deepEqual(
     sentReactions.filter((r) => r.msgId === 'USR1').map((r) => r.emoji),
     ['⏰'],

@@ -7,6 +7,9 @@ import { channelStudioCommands } from './channel-studio.js';
 
 const PREFIX = '!';
 const BOT_NAME = process.env.STICKO_BOT_NAME || 'Sticko Bot';
+const STICKO_APP_URL =
+  (process.env.STICKO_APP_DOWNLOAD_URL || '').trim() ||
+  'https://github.com/vikri546/sticko/releases/latest';
 const MAX_CONCURRENT_MEDIA_JOBS = 2;
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_BANNER_WEBP_PATH = path.resolve(MODULE_DIR, '../assets/sticko-banner.webp');
@@ -120,7 +123,7 @@ export function getOperatingScheduleStatus(nowMs = Date.now(), schedule = DEFAUL
 export function buildOffHoursAutoReply(nowMs = Date.now(), schedule = DEFAULT_OPERATING_SCHEDULE) {
   const st = getOperatingScheduleStatus(nowMs, schedule);
   const infoCard = formatKeyValueBlock([
-    ['Status', 'Sedang Offline / Istirahat'],
+    ['Status', 'Chatbot WA Istirahat'],
     ['Jam Aktif', st.activeHoursLabel],
     ['Jadwal', 'Setiap hari'],
     ['Waktu Kini', st.currentTimeLabel],
@@ -131,10 +134,30 @@ export function buildOffHoursAutoReply(nowMs = Date.now(), schedule = DEFAULT_OP
     '',
     infoCard,
     '',
-    `Mohon maaf, layanan ${BOT_NAME} saat ini sedang tidak aktif.`,
-    'Silakan kirim ulang perintah Anda pada jam operasional di atas.',
+    `Mohon maaf, perintah chatbot WhatsApp (\`!menu\`, \`!sa\`, \`!s\`, dan lainnya) saat ini sedang tidak aktif.`,
+    'Silakan kirim ulang perintah chat Anda pada jam operasional di atas.',
+  ].join('\n');
+}
+
+export function buildOffHoursStickoAppReply(schedule = DEFAULT_OPERATING_SCHEDULE) {
+  const activeHours = formatActiveHoursLabel(schedule);
+  const appCard = formatKeyValueBlock([
+    ['Stiker Audio', 'Tetap aktif via Aplikasi Sticko'],
+    ['Perintah WA', `Hanya aktif ${activeHours}`],
+  ]);
+
+  return [
+    '*TETAP BISA BUAT STIKER AUDIO LEWAT APLIKASI STICKO*',
     '',
-    `> Ketik \`!menu\` saat jam aktif untuk melihat daftar perintah.`,
+    appCard,
+    '',
+    'Meskipun di luar jam aktif chatbot WA, Anda tetap dapat membuat dan mengirim *Stiker Audio* selama server bot menyala melalui aplikasi *Sticko*:',
+    '1. Buka aplikasi *Sticko* lalu pilih atau buat paket *Video Audio*.',
+    '2. Tambahkan video bersuara (maksimal 10 detik) dan sesuaikan tampilannya.',
+    '3. Ketuk *Kirim Stiker Bersuara via Bot WA*, masukkan nomor WhatsApp Anda, lalu kirim.',
+    '',
+    `Unduh aplikasi Sticko: ${STICKO_APP_URL}`,
+    '> Catatan: Fitur perintah chat lainnya (`!s`, `!wm`, `!toimg`, `!tovid`, `!tomp3`, `!tovn`, `!smeme`) hanya dapat digunakan pada jam aktif chatbot.',
   ].join('\n');
 }
 
@@ -442,7 +465,12 @@ export function createCommandRouter({
             buildOffHoursAutoReply(receivedAt, scheduleCfg),
             { quoted: msg },
           );
-          console.log(`[OffHours] Balasan otomatis -> ${replyJid.split('@')[0]} (!${parsed.name})`);
+          await sender.sendText(
+            sock,
+            replyJid,
+            buildOffHoursStickoAppReply(scheduleCfg),
+          );
+          console.log(`[OffHours] Balasan otomatis (2 pesan) -> ${replyJid.split('@')[0]} (!${parsed.name})`);
         }
       }
       return false;
