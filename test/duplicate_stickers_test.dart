@@ -6,6 +6,7 @@ import 'package:image/image.dart' as img;
 import 'package:sticker_flutter/services/creator_profile_service.dart';
 import 'package:sticker_flutter/services/duplicate_stickers_service.dart';
 import 'package:sticker_flutter/services/sticker_pack_manager.dart';
+import 'package:sticker_flutter/services/sticker_visual_hasher.dart';
 import 'package:sticker_flutter/ui/screens/account_screen.dart';
 import 'package:sticker_flutter/ui/screens/duplicate_stickers_screen.dart';
 
@@ -19,6 +20,61 @@ void main() {
     final image = img.Image(width: 100, height: 100);
     img.fill(image, color: img.ColorRgba8(r, g, b, 255));
     return img.encodePng(image);
+  }
+
+  // Helper to generate a patterned sticker with transparent margin
+  img.Image createPatternSticker({
+    int canvasSize = 128,
+    int padding = 12,
+    required img.ColorRgba8 primary,
+    required img.ColorRgba8 accent,
+    bool flippedLayout = false,
+  }) {
+    final image = img.Image(width: canvasSize, height: canvasSize, numChannels: 4);
+    img.fill(image, color: img.ColorRgba8(0, 0, 0, 0));
+    final inner = canvasSize - padding * 2;
+    img.fillRect(
+      image,
+      x1: padding,
+      y1: padding,
+      x2: padding + inner,
+      y2: padding + inner,
+      color: primary,
+    );
+    if (!flippedLayout) {
+      img.fillCircle(
+        image,
+        x: padding + (inner * 0.35).round(),
+        y: padding + (inner * 0.35).round(),
+        radius: (inner * 0.22).round(),
+        color: accent,
+      );
+      img.fillRect(
+        image,
+        x1: padding + (inner * 0.2).round(),
+        y1: padding + (inner * 0.68).round(),
+        x2: padding + (inner * 0.85).round(),
+        y2: padding + (inner * 0.82).round(),
+        color: img.ColorRgba8(245, 245, 245, 255),
+      );
+    } else {
+      img.fillRect(
+        image,
+        x1: padding + (inner * 0.1).round(),
+        y1: padding + (inner * 0.15).round(),
+        x2: padding + (inner * 0.35).round(),
+        y2: padding + (inner * 0.9).round(),
+        color: accent,
+      );
+      img.fillCircle(
+        image,
+        x: padding + (inner * 0.72).round(),
+        y: padding + (inner * 0.72).round(),
+        radius: (inner * 0.18).round(),
+        color: img.ColorRgba8(20, 20, 20, 255),
+      );
+    }
+    return image;
   }
 
   setUp(() async {
@@ -227,6 +283,90 @@ void main() {
       expect(manager.getPack(packB.identifier)?.stickers.length, equals(0));
       expect(manager.getPack(packC.identifier)?.stickers.length, equals(0));
     });
+
+    test('Detects visually similar stickers even with different bytes, padding, and recompression', () async {
+      final manager = StickerPackManager();
+      final duplicateService = DuplicateStickersService();
+
+      final packA = await manager.createPack(name: 'Paket Desain A');
+      final packB = await manager.createPack(name: 'Paket Desain B');
+
+      // Same visual sticker, one with 8px padding as PNG, another with 24px padding + slight color shift
+      final originalImg = createPatternSticker(
+        canvasSize: 128,
+        padding: 8,
+        primary: img.ColorRgba8(220, 60, 45, 255),
+        accent: img.ColorRgba8(255, 215, 64, 255),
+      );
+      final variantImg = createPatternSticker(
+        canvasSize: 128,
+        padding: 24,
+        primary: img.ColorRgba8(216, 62, 48, 255),
+        accent: img.ColorRgba8(250, 210, 68, 255),
+      );
+      // Distinct sticker (different color + layout)
+      final distinctImg = createPatternSticker(
+        canvasSize: 128,
+        padding: 12,
+        primary: img.ColorRgba8(30, 120, 230, 255),
+        accent: img.ColorRgba8(60, 220, 130, 255),
+        flippedLayout: true,
+      );
+
+      final originalBytes = Uint8List.fromList(img.encodePng(originalImg));
+      final variantBytes = Uint8List.fromList(img.encodePng(variantImg));
+      final distinctBytes = Uint8List.fromList(img.encodePng(distinctImg));
+
+      await manager.addStickerToPack(
+        packIdentifier: packA.identifier,
+        imageBytes: originalBytes,
+      );
+      await manager.addStickerToPack(
+        packIdentifier: packB.identifier,
+        imageBytes: variantBytes,
+      );
+      await manager.addStickerToPack(
+        packIdentifier: packB.identifier,
+        imageBytes: distinctBytes,
+      );
+
+      final groups = await duplicateService.scanDuplicates(
+        packManager: manager,
+        sensitivity: DuplicateScanSensitivity.balanced,
+      );
+
+      expect(groups.length, equals(1));
+      final group = groups.first;
+      expect(group.occurrences.length, equals(2));
+      expect(group.isExactGroup, isFalse);
+      expect(group.similarityPercent, greaterThanOrEqualTo(88));
+      expect(group.occurrences[0].isOriginal, isTrue);
+      expect(group.occurrences[1].isOriginal, isFalse);
+      expect(group.occurrences[1].isExactMatch, isFalse);
+    });
+
+    test('Does not false-match same-layout stickers with completely different colors', () {
+      final redSticker = createPatternSticker(
+        primary: img.ColorRgba8(230, 35, 35, 255),
+        accent: img.ColorRgba8(255, 220, 40, 255),
+      );
+      final blueSticker = createPatternSticker(
+        primary: img.ColorRgba8(25, 95, 235, 255),
+        accent: img.ColorRgba8(40, 230, 180, 255),
+      );
+
+      final sigRed = StickerVisualHasher.computeFromBytes(
+        Uint8List.fromList(img.encodePng(redSticker)),
+      );
+      final sigBlue = StickerVisualHasher.computeFromBytes(
+        Uint8List.fromList(img.encodePng(blueSticker)),
+      );
+
+      expect(sigRed, isNotNull);
+      expect(sigBlue, isNotNull);
+      final sim = StickerVisualHasher.compareSignatures(sigRed!, sigBlue!);
+      expect(sim, lessThan(DuplicateScanSensitivity.balanced.similarityThreshold));
+    });
   });
 
   group('DuplicateStickersScreen UI Tests', () {
@@ -326,16 +466,16 @@ void main() {
       );
       await tester.pump();
 
-      // Find the settings section header and duplicate tile
-      expect(find.text('PENGATURAN SISTEM'), findsOneWidget);
-      expect(find.text('Pindai Stiker "Duplikat"'), findsOneWidget);
+      // Find the Alat & Sistem section header and duplicate tile
+      expect(find.text('Alat & Sistem'), findsOneWidget);
+      expect(find.text('Pindai Stiker Duplikat'), findsOneWidget);
       expect(
-        find.text('Pindai otomatis & kelola stiker kembar antar paket'),
+        find.text('Kelola stiker kembar'),
         findsOneWidget,
       );
 
       // Tap the tile
-      await tester.tap(find.text('Pindai Stiker "Duplikat"'));
+      await tester.tap(find.text('Pindai Stiker Duplikat'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 

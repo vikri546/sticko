@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:sticker_flutter/services/whatsapp_stickers_service.dart';
 import 'package:sticker_flutter/ui/widgets/permission_dialogs.dart';
 
 /// Enum defining permission types handled by the application.
@@ -141,25 +142,31 @@ class AppPermissionService {
   }
 
   /// Check status of photos/gallery permission.
-  /// Handles Android 13+ [Permission.photos] and Android 12- [Permission.storage].
+  /// Routes cleanly to [Permission.photos] on Android 13+ (API >= 33) and
+  /// [Permission.storage] on Android 12 and below (API <= 32).
   Future<PermissionStatus> checkGalleryStatus() async {
     if (!isMobile) return PermissionStatus.granted;
 
     try {
-      // First check photos (Android 13+ & iOS)
+      if (isAndroid) {
+        final sdkInt = await WhatsAppStickersService.getAndroidSdkInt();
+        if (sdkInt != null && sdkInt >= 33) {
+          return await Permission.photos.status;
+        }
+        if (sdkInt != null && sdkInt < 33) {
+          return await Permission.storage.status;
+        }
+      }
+
       final photosStatus = await Permission.photos.status;
       if (photosStatus.isGranted || photosStatus.isLimited) {
         return photosStatus;
       }
 
-      // Fallback check storage for Android 12 and below
       if (isAndroid) {
         final storageStatus = await Permission.storage.status;
         if (storageStatus.isGranted || storageStatus.isLimited) {
           return storageStatus;
-        }
-        if (photosStatus.isPermanentlyDenied || storageStatus.isPermanentlyDenied) {
-          return PermissionStatus.permanentlyDenied;
         }
       }
 
@@ -167,6 +174,59 @@ class AppPermissionService {
     } catch (_) {
       return PermissionStatus.granted;
     }
+  }
+
+  /// Directly trigger the native OS permission dialog (no custom bottom sheet modal).
+  ///
+  /// On Android 13/14+, calling `.request()` directly is the only reliable way to show
+  /// the system modal or detect `permanentlyDenied`. If the OS reports `permanentlyDenied`,
+  /// opens native app settings directly when [openSettingsIfPermanentlyDenied] is true.
+  Future<PermissionStatus> requestNativePermission(
+    AppPermissionType type, {
+    bool openSettingsIfPermanentlyDenied = true,
+  }) async {
+    if (!isMobile) return PermissionStatus.granted;
+
+    PermissionStatus status;
+    switch (type) {
+      case AppPermissionType.camera:
+        status = await Permission.camera.request();
+        break;
+      case AppPermissionType.gallery:
+        if (isAndroid) {
+          final sdkInt = await WhatsAppStickersService.getAndroidSdkInt();
+          if (sdkInt != null && sdkInt >= 33) {
+            status = await Permission.photos.request();
+          } else if (sdkInt != null && sdkInt < 33) {
+            status = await Permission.storage.request();
+          } else {
+            status = await Permission.photos.request();
+            if (!status.isGranted &&
+                !status.isLimited &&
+                !status.isPermanentlyDenied) {
+              final storageStatus = await Permission.storage.request();
+              if (storageStatus.isGranted || storageStatus.isLimited) {
+                status = storageStatus;
+              }
+            }
+          }
+        } else {
+          status = await Permission.photos.request();
+        }
+        break;
+      case AppPermissionType.notification:
+        status = await Permission.notification.request();
+        break;
+      case AppPermissionType.installPackages:
+        status = await Permission.requestInstallPackages.request();
+        break;
+    }
+
+    if (status.isPermanentlyDenied && openSettingsIfPermanentlyDenied) {
+      await openSettings();
+    }
+
+    return status;
   }
 
   /// Request gallery/photos permission with rationale.
@@ -214,12 +274,25 @@ class AppPermissionService {
       if (proceed != true) return false;
     }
 
-    // Request photos first
-    var newStatus = await Permission.photos.request();
-
-    // If denied on Android, also try requesting storage (for Android <= 12 compatibility)
-    if (isAndroid && !newStatus.isGranted && !newStatus.isLimited) {
-      newStatus = await Permission.storage.request();
+    // Request version-appropriate native media permission
+    PermissionStatus newStatus;
+    if (isAndroid) {
+      final sdkInt = await WhatsAppStickersService.getAndroidSdkInt();
+      if (sdkInt != null && sdkInt >= 33) {
+        newStatus = await Permission.photos.request();
+      } else if (sdkInt != null && sdkInt < 33) {
+        newStatus = await Permission.storage.request();
+      } else {
+        newStatus = await Permission.photos.request();
+        if (!newStatus.isGranted && !newStatus.isLimited) {
+          final storageStatus = await Permission.storage.request();
+          if (storageStatus.isGranted || storageStatus.isLimited) {
+            newStatus = storageStatus;
+          }
+        }
+      }
+    } else {
+      newStatus = await Permission.photos.request();
     }
 
     if (newStatus.isGranted || newStatus.isLimited) {

@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,11 +21,15 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.util.Log
+import android.view.WindowManager
 import android.widget.Toast
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.RenderMode
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
@@ -80,20 +85,33 @@ class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var audioStopRunnable: Runnable? = null
 
+    // Use TextureView instead of SurfaceView to avoid Android 12–15 BLASTBufferQueue
+    // max-acquired-frame exhaustion on FlutterSurfaceView while keeping smooth resizes.
+    override fun getRenderMode(): RenderMode = RenderMode.texture
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        // Initialize status bar notification channel for APK updates
+        // Initialize status bar notification channel & background network-aware update job
         createNotificationChannel()
+        BackgroundUpdateCheckJobService.schedulePeriodicCheck(applicationContext)
 
         // Capture cold-start notification tap payload if launched from status bar
         extractUpdatePayloadFromIntent(intent)?.let {
             pendingNotificationPayload = it
         }
 
-        // Handle APK update status bar notifications
+        // Handle APK update & developer pack status bar notifications
         val notifChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NOTIFICATION_CHANNEL)
         updateNotificationChannel = notifChannel
+        WeeklyPackNotificationReceiver.onCancelPackDownloadListener = { cancelledPackId ->
+            mainHandler.post {
+                updateNotificationChannel?.invokeMethod(
+                    "onDeveloperPackDownloadCancelled",
+                    mapOf("packId" to cancelledPackId)
+                )
+            }
+        }
         notifChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "initNotificationChannel" -> {
@@ -148,6 +166,88 @@ class MainActivity : FlutterActivity() {
                     result.success(enabled)
                 }
 
+                "showStatusNotification" -> {
+                    val channelId = call.argument<String>("channelId")
+                        ?: WeeklyPackNotificationReceiver.CONTENT_CHANNEL_ID
+                    val notificationId = call.argument<Int>("notificationId") ?: 2031
+                    val title = call.argument<String>("title") ?: "Sticko"
+                    val body = call.argument<String>("body") ?: ""
+                    val action = call.argument<String>("action") ?: "OPEN_BERANDA"
+                    val packId = call.argument<String>("packId")
+                    WeeklyPackNotificationReceiver.showCategoryNotification(
+                        context = applicationContext,
+                        channelId = channelId,
+                        notificationId = notificationId,
+                        title = title,
+                        body = body,
+                        action = action,
+                        packId = packId
+                    )
+                    result.success(true)
+                }
+
+                "syncWeeklyNotificationSchedule" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: true
+                    val quietHours = call.argument<Boolean>("quietHoursEnabled") ?: false
+                    WeeklyPackNotificationReceiver.syncWeeklySchedule(
+                        context = applicationContext,
+                        enabled = enabled,
+                        quietHoursEnabled = quietHours
+                    )
+                    result.success(true)
+                }
+
+                "updatePackDownloadProgress" -> {
+                    val packId = call.argument<String>("packId")?.trim().orEmpty()
+                    val packName = call.argument<String>("packName")?.trim().orEmpty()
+                        .ifEmpty { "Paket Stiker" }
+                    val progress = call.argument<Int>("progress") ?: 0
+                    val max = call.argument<Int>("max") ?: 100
+                    if (packId.isEmpty()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    WeeklyPackNotificationReceiver.showPackDownloadProgress(
+                        context = applicationContext,
+                        packId = packId,
+                        packName = packName,
+                        progress = progress,
+                        max = max
+                    )
+                    result.success(true)
+                }
+
+                "showPackDownloadComplete" -> {
+                    val packId = call.argument<String>("packId")?.trim().orEmpty()
+                    val packName = call.argument<String>("packName")?.trim().orEmpty()
+                        .ifEmpty { "Paket Stiker" }
+                    val stickerCount = call.argument<Int>("stickerCount") ?: 30
+                    if (packId.isEmpty()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    WeeklyPackNotificationReceiver.showPackDownloadComplete(
+                        context = applicationContext,
+                        packId = packId,
+                        packName = packName,
+                        stickerCount = stickerCount
+                    )
+                    result.success(true)
+                }
+
+                "cancelPackDownloadNotification" -> {
+                    val packId = call.argument<String>("packId")?.trim().orEmpty()
+                    if (packId.isEmpty()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    WeeklyPackNotificationReceiver.cancelPackDownloadNotification(
+                        context = applicationContext,
+                        packId = packId
+                    )
+                    result.success(true)
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -168,6 +268,29 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "getAndroidSdkInt" -> {
+                    result.success(Build.VERSION.SDK_INT)
+                }
+
+                "setAppLauncherIcon" -> {
+                    val variant = call.argument<String>("variant")?.trim()?.lowercase() ?: "classic"
+                    result.success(AppIconManager.scheduleIconChange(applicationContext, variant))
+                }
+
+                "getAppLauncherIcon" -> {
+                    result.success(AppIconManager.getCurrentVariant(applicationContext))
+                }
+
+                "saveBackupToDownloads" -> {
+                    val sourcePath = call.argument<String>("sourcePath")?.trim() ?: ""
+                    val fileName = call.argument<String>("fileName")?.trim() ?: ""
+                    if (sourcePath.isEmpty() || fileName.isEmpty()) {
+                        result.success(null)
+                        return@setMethodCallHandler
+                    }
+                    result.success(saveBackupToPublicDownloads(sourcePath, fileName))
+                }
+
                 "checkInternetConnection" -> {
                     if (!hasActiveNetworkSignal()) {
                         result.success(false)
@@ -179,6 +302,10 @@ class MainActivity : FlutterActivity() {
                             result.success(hasQuota)
                         }
                     }.start()
+                }
+
+                "isWifiConnected" -> {
+                    result.success(isWifiConnected())
                 }
 
                 "showExitToast" -> {
@@ -255,6 +382,29 @@ class MainActivity : FlutterActivity() {
                     } else {
                         result.success(false)
                     }
+                }
+
+                "openWhatsAppChatChooser" -> {
+                    val phone = call.argument<String>("phone")?.trim() ?: ""
+                    val text = call.argument<String>("text")?.trim() ?: "!menu"
+                    val title = call.argument<String>("title")?.trim().takeUnless { it.isNullOrEmpty() }
+                        ?: "Pilih WhatsApp"
+                    if (phone.isEmpty()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    result.success(openWhatsAppChatChooser(phone, text, title))
+                }
+
+                "openWhatsAppUrlChooser" -> {
+                    val url = call.argument<String>("url")?.trim() ?: ""
+                    val title = call.argument<String>("title")?.trim().takeUnless { it.isNullOrEmpty() }
+                        ?: "Pilih WhatsApp"
+                    if (url.isEmpty()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    result.success(openWhatsAppUrlChooser(url, title))
                 }
 
                 "openPlayStore" -> {
@@ -347,7 +497,7 @@ class MainActivity : FlutterActivity() {
                 "extractVideoStickerWithAudio" -> {
                     val videoPath = call.argument<String>("videoPath")
                     val outputDirPath = call.argument<String>("outputDirPath")
-                    val maxDurationMs = call.argument<Int>("maxDurationMs") ?: 10000
+                    val maxDurationMs = call.argument<Int>("maxDurationMs") ?: 15000
 
                     if (videoPath.isNullOrBlank()) {
                         result.success(
@@ -395,7 +545,7 @@ class MainActivity : FlutterActivity() {
 
                 "playStickerAudio" -> {
                     val audioPath = call.argument<String>("audioPath")
-                    val maxDurationMs = call.argument<Int>("maxDurationMs") ?: 10000
+                    val maxDurationMs = call.argument<Int>("maxDurationMs") ?: 15000
                     if (audioPath.isNullOrBlank()) {
                         result.success(false)
                         return@setMethodCallHandler
@@ -407,6 +557,18 @@ class MainActivity : FlutterActivity() {
                 "stopStickerAudio" -> {
                     stopStickerAudioPlayback(notifyDart = false)
                     result.success(true)
+                }
+
+                "setKeepScreenOn" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    runOnUiThread {
+                        if (enabled) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                        result.success(true)
+                    }
                 }
 
                 else -> result.notImplemented()
@@ -525,6 +687,207 @@ class MainActivity : FlutterActivity() {
             } catch (_: Exception) {
                 // Ignore if package does not exist in current user profile
             }
+        }
+    }
+
+    private fun saveBackupToPublicDownloads(sourcePath: String, fileName: String): String? {
+        val sourceFile = File(sourcePath)
+        if (!sourceFile.exists() || !sourceFile.isFile) return null
+
+        val subFolder = "Sticko_Backups"
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
+                    put(
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_DOWNLOADS}/$subFolder"
+                    )
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+
+                val resolver = applicationContext.contentResolver
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return null
+
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        sourceFile.inputStream().use { input ->
+                            input.copyTo(out)
+                        }
+                    } ?: return null
+
+                    val done = ContentValues().apply {
+                        put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    }
+                    resolver.update(uri, done, null, null)
+                    "/storage/emulated/0/${Environment.DIRECTORY_DOWNLOADS}/$subFolder/$fileName"
+                } catch (e: Exception) {
+                    resolver.delete(uri, null, null)
+                    Log.w(TAG, "Failed writing backup to MediaStore Downloads", e)
+                    null
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val downloadsDir = Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS
+                )
+                val targetDir = File(downloadsDir, subFolder)
+                if (!targetDir.exists()) targetDir.mkdirs()
+                val destFile = File(targetDir, fileName)
+                sourceFile.copyTo(destFile, overwrite = true)
+                destFile.absolutePath
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to save backup to Download/$subFolder", e)
+            null
+        }
+    }
+
+    private fun openWhatsAppChatChooser(
+        phone: String,
+        text: String,
+        title: String
+    ): Boolean {
+        val deepUri = Uri.Builder()
+            .scheme("whatsapp")
+            .authority("send")
+            .appendQueryParameter("phone", phone)
+            .apply {
+                if (text.isNotEmpty()) {
+                    appendQueryParameter("text", text)
+                }
+            }
+            .build()
+
+        val baseIntent = Intent(Intent.ACTION_VIEW, deepUri)
+        val resolvedActivities = try {
+            packageManager.queryIntentActivities(baseIntent, 0)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val resolvedPackages = resolvedActivities
+            .mapNotNull { it.activityInfo?.packageName }
+            .toSet()
+
+        val extraIntents = mutableListOf<Intent>()
+        for (pkg in ALL_WHATSAPP_PACKAGES) {
+            if (pkg !in resolvedPackages && isPackageInstalled(pkg)) {
+                val pkgIntent = Intent(Intent.ACTION_VIEW, deepUri).apply {
+                    setPackage(pkg)
+                }
+                val pkgResolved = try {
+                    packageManager.queryIntentActivities(pkgIntent, 0)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                if (pkgResolved.isNotEmpty()) {
+                    extraIntents.add(pkgIntent)
+                }
+            }
+        }
+
+        if (resolvedActivities.isNotEmpty() || extraIntents.isNotEmpty()) {
+            return try {
+                val chooserIntent = Intent.createChooser(baseIntent, title).apply {
+                    if (extraIntents.isNotEmpty()) {
+                        putExtra(
+                            Intent.EXTRA_INITIAL_INTENTS,
+                            extraIntents.toTypedArray()
+                        )
+                    }
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(chooserIntent)
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to launch WhatsApp chat chooser", e)
+                false
+            }
+        }
+
+        // Fallback to wa.me web chooser if no WhatsApp app resolves the whatsapp:// scheme
+        val webUri = Uri.Builder()
+            .scheme("https")
+            .authority("wa.me")
+            .appendPath(phone)
+            .apply {
+                if (text.isNotEmpty()) {
+                    appendQueryParameter("text", text)
+                }
+            }
+            .build()
+        return try {
+            val webIntent = Intent(Intent.ACTION_VIEW, webUri)
+            val chooserIntent = Intent.createChooser(webIntent, title).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(chooserIntent)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to launch wa.me fallback chooser", e)
+            false
+        }
+    }
+
+    private fun openWhatsAppUrlChooser(
+        url: String,
+        title: String
+    ): Boolean {
+        val targetUri = try {
+            Uri.parse(url)
+        } catch (_: Exception) {
+            return false
+        }
+
+        val waIntents = mutableListOf<Intent>()
+        for (pkg in ALL_WHATSAPP_PACKAGES) {
+            if (!isPackageInstalled(pkg)) continue
+            val pkgIntent = Intent(Intent.ACTION_VIEW, targetUri).apply {
+                setPackage(pkg)
+            }
+            val pkgResolved = try {
+                packageManager.queryIntentActivities(pkgIntent, 0)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (pkgResolved.isNotEmpty()) {
+                waIntents.add(pkgIntent)
+            }
+        }
+
+        if (waIntents.isNotEmpty()) {
+            return try {
+                val primaryIntent = waIntents.removeAt(0)
+                val chooserIntent = Intent.createChooser(primaryIntent, title).apply {
+                    if (waIntents.isNotEmpty()) {
+                        putExtra(
+                            Intent.EXTRA_INITIAL_INTENTS,
+                            waIntents.toTypedArray()
+                        )
+                    }
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(chooserIntent)
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to launch WhatsApp URL chooser", e)
+                false
+            }
+        }
+
+        // Fallback to system web chooser if no WhatsApp app resolves the channel URL
+        return try {
+            val webIntent = Intent(Intent.ACTION_VIEW, targetUri)
+            val chooserIntent = Intent.createChooser(webIntent, title).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(chooserIntent)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to launch fallback URL chooser", e)
+            false
         }
     }
 
@@ -682,28 +1045,15 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                UPDATE_CHANNEL_ID,
-                "Pembaruan Aplikasi Sticko",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Notifikasi bilah status pembaruan APK Sticko"
-                setShowBadge(true)
-                enableLights(true)
-            }
-            val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.createNotificationChannel(channel)
-        }
+        WeeklyPackNotificationReceiver.ensureChannels(applicationContext)
     }
 
     private fun getUpdateIconRes(): Int {
-        val resId = resources.getIdentifier("ic_stat_update", "drawable", packageName)
-        return if (resId != 0) resId else android.R.drawable.stat_sys_download_done
+        return WeeklyPackNotificationReceiver.getStatusBarIconRes(applicationContext)
     }
 
     private fun getDownloadIconRes(): Int {
-        return android.R.drawable.stat_sys_download
+        return WeeklyPackNotificationReceiver.getStatusBarIconRes(applicationContext)
     }
 
     private fun areNotificationsEnabled(): Boolean {
@@ -731,7 +1081,15 @@ class MainActivity : FlutterActivity() {
 
     private fun extractUpdatePayloadFromIntent(intent: Intent?): Map<String, String>? {
         val action = intent?.getStringExtra("action") ?: return null
-        if (action != "SHOW_APP_UPDATE" && action != "INSTALL_APP_UPDATE") return null
+        val allowed = setOf(
+            "SHOW_APP_UPDATE",
+            "INSTALL_APP_UPDATE",
+            "OPEN_BERANDA",
+            "OPEN_BACKUP",
+            "OPEN_PACK",
+            "OPEN_CHATBOT_STATUS"
+        )
+        if (action !in allowed) return null
         val map = mutableMapOf("action" to action)
         intent.getStringExtra("latest_version")?.let { map["version"] = it }
         intent.getStringExtra("version")?.let { map["version"] = it }
@@ -739,6 +1097,7 @@ class MainActivity : FlutterActivity() {
         intent.getStringExtra("apk_path")?.let { map["apkPath"] = it }
         intent.getStringExtra("update_title")?.let { map["title"] = it }
         intent.getStringExtra("update_body")?.let { map["body"] = it }
+        intent.getStringExtra("pack_id")?.let { map["packId"] = it }
         intent.removeExtra("action")
         return map
     }
@@ -783,12 +1142,13 @@ class MainActivity : FlutterActivity() {
         )
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, UPDATE_CHANNEL_ID)
+            Notification.Builder(this, WeeklyPackNotificationReceiver.resolveChannelId(UPDATE_CHANNEL_ID))
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
 
+        val largeIcon = WeeklyPackNotificationReceiver.getSelectedAppLargeIcon(applicationContext)
         builder.setContentTitle(title)
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
@@ -796,6 +1156,17 @@ class MainActivity : FlutterActivity() {
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .setOngoing(false)
+            .setOnlyAlertOnce(false)
+        if (largeIcon != null) {
+            builder.setLargeIcon(largeIcon)
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            @Suppress("DEPRECATION")
+            builder.setSound(WeeklyPackNotificationReceiver.getDefaultNotificationSoundUri())
+            @Suppress("DEPRECATION")
+            builder.setDefaults(Notification.DEFAULT_SOUND or Notification.DEFAULT_VIBRATE)
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             builder.setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -827,12 +1198,13 @@ class MainActivity : FlutterActivity() {
         )
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, UPDATE_CHANNEL_ID)
+            Notification.Builder(this, WeeklyPackNotificationReceiver.resolveChannelId(UPDATE_CHANNEL_ID))
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
 
+        val largeIcon = WeeklyPackNotificationReceiver.getSelectedAppLargeIcon(applicationContext)
         builder.setContentTitle(title)
             .setContentText(body)
             .setSmallIcon(getDownloadIconRes())
@@ -840,6 +1212,9 @@ class MainActivity : FlutterActivity() {
             .setProgress(max, progress, false)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+        if (largeIcon != null) {
+            builder.setLargeIcon(largeIcon)
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             builder.setSubText("$progress%")
@@ -870,12 +1245,13 @@ class MainActivity : FlutterActivity() {
         )
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, UPDATE_CHANNEL_ID)
+            Notification.Builder(this, WeeklyPackNotificationReceiver.resolveChannelId(UPDATE_CHANNEL_ID))
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
 
+        val largeIcon = WeeklyPackNotificationReceiver.getSelectedAppLargeIcon(applicationContext)
         builder.setContentTitle(title)
             .setContentText(body)
             .setSmallIcon(getUpdateIconRes())
@@ -883,6 +1259,17 @@ class MainActivity : FlutterActivity() {
             .setProgress(0, 0, false)
             .setOngoing(false)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+        if (largeIcon != null) {
+            builder.setLargeIcon(largeIcon)
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            @Suppress("DEPRECATION")
+            builder.setSound(WeeklyPackNotificationReceiver.getDefaultNotificationSoundUri())
+            @Suppress("DEPRECATION")
+            builder.setDefaults(Notification.DEFAULT_SOUND or Notification.DEFAULT_VIBRATE)
+        }
 
         @Suppress("DEPRECATION")
         builder.setPriority(Notification.PRIORITY_HIGH)
@@ -893,6 +1280,26 @@ class MainActivity : FlutterActivity() {
     private fun clearNotification() {
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.cancel(UPDATE_NOTIFICATION_ID)
+    }
+
+    private fun isWifiConnected(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val activeNetwork = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            } else {
+                @Suppress("DEPRECATION")
+                val netInfo = cm.activeNetworkInfo
+                @Suppress("DEPRECATION")
+                netInfo != null && netInfo.isConnected &&
+                    netInfo.type == ConnectivityManager.TYPE_WIFI
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun hasActiveNetworkSignal(): Boolean {
@@ -962,8 +1369,14 @@ class MainActivity : FlutterActivity() {
         stopStickerAudioPlayback(notifyDart = true)
     }
 
+    override fun onStop() {
+        super.onStop()
+        AppIconManager.flushPendingOnBackground(applicationContext)
+    }
+
     override fun onDestroy() {
         stopStickerAudioPlayback(notifyDart = false)
+        AppIconManager.flushPendingOnBackground(applicationContext)
         super.onDestroy()
     }
 
@@ -999,14 +1412,16 @@ class MainActivity : FlutterActivity() {
             stickerAudioPlayer = player
             currentAudioPath = audioPath
 
-            val cappedMs = maxDurationMs.coerceIn(500, 10000).toLong()
+            val cappedMs = maxDurationMs.coerceIn(500, 15000).toLong()
             val stopTask = Runnable {
                 if (currentAudioPath == audioPath) {
                     stopStickerAudioPlayback(notifyDart = true)
                 }
             }
             audioStopRunnable = stopTask
-            mainHandler.postDelayed(stopTask, cappedMs)
+            // Add a 350ms safety tail so MediaPlayer's onCompletionListener finishes naturally
+            // without clipping the last syllable due to AAC/Opus packet rounding.
+            mainHandler.postDelayed(stopTask, cappedMs + 350L)
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to play sticker audio: $audioPath", e)
@@ -1113,7 +1528,8 @@ class MainActivity : FlutterActivity() {
                 if (sampleSize < 0) break
 
                 val sampleTimeUs = extractor.sampleTime
-                if (sampleTimeUs > maxDurationUs && wroteSamples > 0) {
+                // Keep a 250ms AAC/Opus packet-boundary cushion so trailing audio is never clipped.
+                if (sampleTimeUs > maxDurationUs + 250_000L && wroteSamples > 0) {
                     break
                 }
 
@@ -1164,8 +1580,8 @@ class MainActivity : FlutterActivity() {
             outFile.delete()
         }
 
-        // Fallback for non-AAC/Opus codecs (e.g. MP3/PCM in <=10s clip): copy media for MediaPlayer
-        if (videoFile.length() <= 15L * 1024L * 1024L) {
+        // Fallback for non-AAC/Opus codecs (e.g. MP3/PCM in <=15s clip): copy media for MediaPlayer
+        if (videoFile.length() <= 25L * 1024L * 1024L) {
             val fallbackExt = videoFile.extension.ifBlank { "mp4" }
             val fallbackFile = File(outputDir, "extracted_audio_$ts.$fallbackExt")
             return try {
@@ -1253,12 +1669,13 @@ class MainActivity : FlutterActivity() {
                 )
             }
 
-            // Allow up to +500ms tolerance for AAC packet rounding on 10.0s gallery videos
+            // Allow up to +500ms tolerance for AAC packet rounding on 15.0s gallery videos
             if (videoDurationMs > maxDurationMs.toLong() + 500L) {
+                val maxSecs = (maxDurationMs / 1000).coerceAtLeast(1)
                 return mapOf(
                     "ok" to false,
                     "errorCode" to "DURATION_EXCEEDED",
-                    "errorMessage" to "Durasi video melebihi batas maksimal 10 detik.",
+                    "errorMessage" to "Durasi video melebihi batas maksimal $maxSecs detik.",
                     "originalDurationMs" to videoDurationMs.toInt()
                 )
             }
@@ -1323,7 +1740,8 @@ class MainActivity : FlutterActivity() {
             }
             // Preserve exact native FPS up to 30fps (clean 2:1 cadence for 60fps videos)
             val targetFps = if (inferredFps > 36.0) 30.0 else inferredFps.coerceIn(10.0, 30.0)
-            val maxExtractFrames = 240
+            // 300 frames = 20 FPS for full 15s, 30 FPS for <=10s without excessive memory pressure
+            val maxExtractFrames = 300
             val targetFrames = ((effectiveDurationMs * targetFps) / 1000.0)
                 .roundToInt()
                 .coerceIn(2, maxExtractFrames)

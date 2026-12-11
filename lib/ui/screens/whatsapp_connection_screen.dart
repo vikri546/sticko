@@ -1,12 +1,14 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:sticker_flutter/services/app_preferences_service.dart';
 import 'package:sticker_flutter/services/whatsapp_stickers_service.dart';
+import 'package:sticker_flutter/ui/theme/sticko_theme.dart';
+import 'package:sticker_flutter/ui/widgets/app_notification.dart';
+import 'package:sticker_flutter/ui/widgets/sticko_icons.dart';
 
-/// Screen displaying WhatsApp integration status (Official WhatsApp, Business, and Duplicate/Clones).
-/// Features automatic detection, auto-refresh on app resume from Play Store,
-/// red 'Kaitkan' button for uninstalled WhatsApp linking to Play Store,
-/// and green 'Aktif' status for installed WhatsApp applications.
+/// WhatsApp Integration screen matching `integrasi_whatsapp_polos_stickers/code.html`.
+/// Detects Official WhatsApp, Business, Clone/Dual, and Mod variants on Android,
+/// and lets users select a default export target (or reset to auto chooser).
 class WhatsAppConnectionScreen extends StatefulWidget {
   final Future<WhatsAppDetailedStatus> Function()? statusFetcher;
   final Future<bool> Function(String packageName)? playStoreLauncher;
@@ -19,39 +21,17 @@ class WhatsAppConnectionScreen extends StatefulWidget {
     this.appLauncher,
   });
 
-  /// Custom PageRoute with Zoom In (enter) and Zoom Out (exit) transition.
   static Route<void> route({
     Future<WhatsAppDetailedStatus> Function()? statusFetcher,
     Future<bool> Function(String packageName)? playStoreLauncher,
     Future<bool> Function(String packageName)? appLauncher,
   }) {
-    return PageRouteBuilder<void>(
-      pageBuilder: (context, animation, secondaryAnimation) =>
-          WhatsAppConnectionScreen(
+    return MaterialPageRoute<void>(
+      builder: (_) => WhatsAppConnectionScreen(
         statusFetcher: statusFetcher,
         playStoreLauncher: playStoreLauncher,
         appLauncher: appLauncher,
       ),
-      transitionsBuilder: (context, animation, secondaryAnimation, child) {
-        final curvedAnimation = CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        );
-        return ScaleTransition(
-          scale: Tween<double>(begin: 0.82, end: 1.0).animate(curvedAnimation),
-          child: FadeTransition(
-            opacity: CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOut,
-              reverseCurve: Curves.easeIn,
-            ),
-            child: child,
-          ),
-        );
-      },
-      transitionDuration: const Duration(milliseconds: 300),
-      reverseTransitionDuration: const Duration(milliseconds: 250),
     );
   }
 
@@ -62,6 +42,7 @@ class WhatsAppConnectionScreen extends StatefulWidget {
 
 class _WhatsAppConnectionScreenState extends State<WhatsAppConnectionScreen>
     with WidgetsBindingObserver {
+  final _prefs = AppPreferencesService();
   WhatsAppDetailedStatus _status = const WhatsAppDetailedStatus();
   bool _isLoading = true;
 
@@ -80,13 +61,12 @@ class _WhatsAppConnectionScreenState extends State<WhatsAppConnectionScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Automatically re-check when the user returns to the app from Google Play Store
     if (state == AppLifecycleState.resumed) {
       _refreshStatus();
     }
   }
 
-  Future<void> _refreshStatus() async {
+  Future<void> _refreshStatus({bool showToast = false}) async {
     if (!mounted) return;
     setState(() => _isLoading = true);
     try {
@@ -98,491 +78,413 @@ class _WhatsAppConnectionScreenState extends State<WhatsAppConnectionScreen>
           _status = status;
           _isLoading = false;
         });
+        if (showToast) {
+          AppNotification.show(
+            context,
+            message: 'Pemindaian aplikasi WhatsApp selesai',
+            isSuccess: true,
+          );
+        }
       }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  Future<void> _openPlayStore(String packageName, String appName) async {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Membuka Google Play Store untuk $appName...',
-          style: GoogleFonts.plusJakartaSans(color: Colors.white),
-        ),
-        duration: const Duration(seconds: 2),
-        backgroundColor: const Color(0xFF1E2B32),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+  Future<void> _selectVariant({
+    required String packageName,
+    required String label,
+    required bool isInstalled,
+    bool canInstallFromPlayStore = false,
+  }) async {
+    if (!isInstalled) {
+      if (canInstallFromPlayStore) {
+        final launcher =
+            widget.playStoreLauncher ?? WhatsAppStickersService.openPlayStore;
+        await launcher(packageName);
+      } else {
+        AppNotification.show(
+          context,
+          message: '$label belum terpasang di perangkat',
+          isSuccess: false,
+        );
+      }
+      return;
+    }
 
-    final launcher = widget.playStoreLauncher ?? WhatsAppStickersService.openPlayStore;
-    await launcher(packageName);
-  }
-
-  Future<void> _openApp(String packageName, String appName) async {
-    final launcher = widget.appLauncher ?? WhatsAppStickersService.openWhatsAppApp;
-    final opened = await launcher(packageName);
-    if (!opened && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '$appName sudah aktif dan siap menerima stiker!',
-            style: GoogleFonts.plusJakartaSans(color: Colors.white),
-          ),
-          duration: const Duration(seconds: 2),
-          backgroundColor: const Color(0xFF25D366),
-          behavior: SnackBarBehavior.floating,
-        ),
+    await _prefs.setPreferredWhatsAppPackage(packageName);
+    if (mounted) {
+      AppNotification.show(
+        context,
+        message: 'Target ekspor: $label',
+        isSuccess: true,
       );
     }
+  }
+
+  bool _isModPackage(WhatsAppCloneItem item) {
+    final lower = '${item.name} ${item.packageName}'.toLowerCase();
+    return lower.contains('gb') ||
+        lower.contains('aero') ||
+        lower.contains('yowa') ||
+        lower.contains('fmwa') ||
+        lower.contains('mod');
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = StickoColors.of(context);
 
-    return Scaffold(
-      extendBodyBehindAppBar: true,
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        elevation: 0,
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        centerTitle: true,
-        title: Text(
-          'Integrasi WhatsApp',
-          style: GoogleFonts.plusJakartaSans(
-            fontWeight: FontWeight.bold,
-            fontSize: 18,
-            color: Colors.white,
-          ),
-        ),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        actions: [
-          IconButton(
-            icon: _isLoading
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                  )
-                : const Icon(Icons.refresh_rounded, color: Colors.white),
-            tooltip: 'Periksa Ulang Status',
-            onPressed: _isLoading ? null : _refreshStatus,
-          ),
-        ],
-      ),
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          Image.asset(
-            'lib/images/accountscreen.png',
-            fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => const SizedBox.shrink(),
-          ),
-          SafeArea(
-            top: true,
-            bottom: false,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
-              children: [
-                // 1. Overall Status Summary Banner
-                _buildOverallStatusBanner(isDark),
-                const SizedBox(height: 20),
+    return ListenableBuilder(
+      listenable: _prefs,
+      builder: (context, _) {
+        final dualClones =
+            _status.clones.where((item) => !_isModPackage(item)).toList();
+        final modClones =
+            _status.clones.where((item) => _isModPackage(item)).toList();
 
-                // 2. Section: WhatsApp Resmi & Bisnis
-                _buildSectionTitle('WHATSAPP RESMI & BISNIS'),
-                const SizedBox(height: 6),
-                _buildOfficialWhatsAppCard(isDark),
-                const SizedBox(height: 20),
+        // Effective selected package: persisted preference, or first installed official WA
+        final selectedPkg = _prefs.preferredWhatsAppPackage ??
+            (_status.isWhatsAppInstalled
+                ? 'com.whatsapp'
+                : (_status.isBusinessInstalled ? 'com.whatsapp.w4b' : null));
 
-                // 3. Section: WhatsApp Duplikat & Klon
-                _buildSectionTitle('WHATSAPP DUPLIKAT & KLON'),
-                const SizedBox(height: 6),
-                _buildClonesCard(isDark),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSectionTitle(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 4),
-      child: Text(
-        title,
-        style: GoogleFonts.plusJakartaSans(
-          fontSize: 11.5,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 0.9,
-          color: const Color(0xFFCFD8DC),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildOverallStatusBanner(bool isDark) {
-    final isConnected = _status.hasAnyWhatsAppInstalled;
-
-    return _LiquidGlassCard(
-      borderRadius: 5,
-      padding: const EdgeInsets.all(16),
-      child: Row(
-        children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: isConnected
-                  ? const Color(0xFF25D366).withAlpha(40)
-                  : const Color(0xFFE53935).withAlpha(40),
-            ),
-            child: Icon(
-              isConnected ? Icons.check_circle_rounded : Icons.warning_amber_rounded,
-              color: isConnected ? const Color(0xFF25D366) : const Color(0xFFE53935),
-              size: 28,
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
+        return Scaffold(
+          backgroundColor: c.surface,
+          body: SafeArea(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  isConnected
-                      ? 'WhatsApp Terdeteksi & Siap'
-                      : 'WhatsApp Belum Terdeteksi',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
-                    color: Colors.white,
+                StickoSubPageHeader(
+                  title: 'Integrasi WhatsApp',
+                  subtitle: 'Pilih target ekspor WA',
+                  trailing: IconButton(
+                    key: const Key('wa_rescan_btn'),
+                    tooltip: 'Pindai ulang WhatsApp',
+                    onPressed:
+                        _isLoading ? null : () => _refreshStatus(showToast: true),
+                    icon: _isLoading
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(Icons.refresh_rounded, color: c.onSurface),
                   ),
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  isConnected
-                      ? '${_status.totalInstalledCount} aplikasi terhubung. Stiker siap diekspor ke WhatsApp!'
-                      : 'Silakan kaitkan WhatsApp original di bawah untuk mengaktifkan stiker.',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12,
-                    color: isDark ? Colors.grey[300] : Colors.grey[700],
-                    height: 1.35,
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(
+                      StickoTheme.pageHorizontalMargin,
+                      4,
+                      StickoTheme.pageHorizontalMargin,
+                      32,
+                    ),
+                    children: [
+                      Text(
+                        'Deteksi WhatsApp',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: c.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      StickoCard(
+                        showShadow: false,
+                        child: Column(
+                          children: [
+                            // 1. WhatsApp Utama
+                            _buildVariantRow(
+                              c: c,
+                              rowKey: const Key('wa_variant_main'),
+                              logoVariant: WhatsAppLogoVariant.official,
+                              title: 'WhatsApp Utama',
+                              subtitle: _status.isWhatsAppInstalled
+                                  ? (_status.whatsAppVersion.isNotEmpty
+                                      ? 'Terdeteksi • v${_status.whatsAppVersion}'
+                                      : 'Terdeteksi • Aplikasi resmi')
+                                  : 'Belum terpasang • Ketuk untuk pasang',
+                              isInstalled: _status.isWhatsAppInstalled,
+                              isSelected: selectedPkg == 'com.whatsapp',
+                              onTap: () => _selectVariant(
+                                packageName: 'com.whatsapp',
+                                label: 'WhatsApp Utama',
+                                isInstalled: _status.isWhatsAppInstalled,
+                                canInstallFromPlayStore: true,
+                              ),
+                            ),
+                            const StickoDivider(),
+
+                            // 2. WhatsApp Business
+                            _buildVariantRow(
+                              c: c,
+                              rowKey: const Key('wa_variant_business'),
+                              logoVariant: WhatsAppLogoVariant.business,
+                              title: 'WhatsApp Business',
+                              subtitle: _status.isBusinessInstalled
+                                  ? (_status.businessVersion.isNotEmpty
+                                      ? 'Terdeteksi • v${_status.businessVersion}'
+                                      : 'Terdeteksi • Akun bisnis')
+                                  : 'Belum terpasang • Ketuk untuk pasang',
+                              isInstalled: _status.isBusinessInstalled,
+                              isSelected: selectedPkg == 'com.whatsapp.w4b',
+                              onTap: () => _selectVariant(
+                                packageName: 'com.whatsapp.w4b',
+                                label: 'WhatsApp Business',
+                                isInstalled: _status.isBusinessInstalled,
+                                canInstallFromPlayStore: true,
+                              ),
+                            ),
+                            const StickoDivider(),
+
+                            // 3. WhatsApp Clone / Dual
+                            if (dualClones.isEmpty)
+                              _buildVariantRow(
+                                c: c,
+                                rowKey: const Key('wa_variant_clone'),
+                                logoVariant: WhatsAppLogoVariant.clone,
+                                title: 'WhatsApp Clone / Dual',
+                                subtitle:
+                                    'Tidak terdeteksi • Ruang ganda perangkat',
+                                isInstalled: false,
+                                isSelected: false,
+                                onTap: () => _selectVariant(
+                                  packageName: '',
+                                  label: 'WhatsApp Clone / Dual',
+                                  isInstalled: false,
+                                ),
+                              )
+                            else
+                              for (int i = 0; i < dualClones.length; i++) ...[
+                                _buildVariantRow(
+                                  c: c,
+                                  rowKey: ValueKey(
+                                    'wa_clone_${dualClones[i].packageName}',
+                                  ),
+                                  logoVariant: WhatsAppLogoVariant.clone,
+                                  title: dualClones[i].name,
+                                  subtitle: dualClones[i].version.isNotEmpty
+                                      ? 'Terdeteksi • v${dualClones[i].version}'
+                                      : 'Terdeteksi • Ruang ganda perangkat',
+                                  isInstalled: true,
+                                  isSelected:
+                                      selectedPkg == dualClones[i].packageName,
+                                  onTap: () => _selectVariant(
+                                    packageName: dualClones[i].packageName,
+                                    label: dualClones[i].name,
+                                    isInstalled: true,
+                                  ),
+                                ),
+                                if (i < dualClones.length - 1)
+                                  const StickoDivider(),
+                              ],
+                            const StickoDivider(),
+
+                            // 4. WhatsApp Mod
+                            if (modClones.isEmpty)
+                              _buildVariantRow(
+                                c: c,
+                                rowKey: const Key('wa_variant_mod'),
+                                logoVariant: WhatsAppLogoVariant.mod,
+                                title: 'WhatsApp Mod',
+                                subtitle: 'Tidak terdeteksi • GB / Aero / YoWA',
+                                isInstalled: false,
+                                isSelected: false,
+                                onTap: () => _selectVariant(
+                                  packageName: '',
+                                  label: 'WhatsApp Mod',
+                                  isInstalled: false,
+                                ),
+                              )
+                            else
+                              for (int i = 0; i < modClones.length; i++) ...[
+                                _buildVariantRow(
+                                  c: c,
+                                  rowKey: ValueKey(
+                                    'wa_mod_${modClones[i].packageName}',
+                                  ),
+                                  logoVariant: WhatsAppLogoVariant.mod,
+                                  title: modClones[i].name,
+                                  subtitle: modClones[i].version.isNotEmpty
+                                      ? 'Terdeteksi • v${modClones[i].version}'
+                                      : 'Terdeteksi • Varian Mod',
+                                  isInstalled: true,
+                                  isSelected:
+                                      selectedPkg == modClones[i].packageName,
+                                  onTap: () => _selectVariant(
+                                    packageName: modClones[i].packageName,
+                                    label: modClones[i].name,
+                                    isInstalled: true,
+                                  ),
+                                ),
+                                if (i < modClones.length - 1)
+                                  const StickoDivider(),
+                              ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // Option to reset to Android system chooser
+                      StickoCard(
+                        showShadow: false,
+                        child: StickoMenuRow(
+                          icon: Icons.alt_route_rounded,
+                          title: 'Tanya Setiap Ekspor (Chooser)',
+                          subtitle: _prefs.preferredWhatsAppPackage == null
+                              ? 'Aktif • Pilih aplikasi WA tiap kali pasang stiker'
+                              : 'Ketuk untuk kembali memilih manual setiap ekspor',
+                          trailing: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _prefs.preferredWhatsAppPackage == null
+                                  ? c.primary
+                                  : c.surfaceContainerLow,
+                              borderRadius: BorderRadius.circular(999),
+                              border: _prefs.preferredWhatsAppPackage == null
+                                  ? null
+                                  : Border.all(
+                                      color: c.outlineVariant.withAlpha(110),
+                                    ),
+                            ),
+                            child: Text(
+                              _prefs.preferredWhatsAppPackage == null
+                                  ? 'Aktif'
+                                  : 'Pilih',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: _prefs.preferredWhatsAppPackage == null
+                                    ? c.onPrimary
+                                    : c.onSurface,
+                              ),
+                            ),
+                          ),
+                          onTap: () async {
+                            await _prefs.setPreferredWhatsAppPackage(null);
+                            if (context.mounted) {
+                              AppNotification.show(
+                                context,
+                                message:
+                                    'Mode pilih WhatsApp setiap ekspor diaktifkan',
+                                isSuccess: true,
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
-  Widget _buildOfficialWhatsAppCard(bool isDark) {
-    return _LiquidGlassCard(
-      borderRadius: 5,
-      child: Column(
-        children: [
-          // 1. WhatsApp Messenger (Original)
-          _buildAppTile(
-            title: 'WhatsApp Messenger',
-            subtitle: _status.isWhatsAppInstalled
-                ? (_status.whatsAppVersion.isNotEmpty
-                    ? 'Versi Resmi Meta (${_status.whatsAppVersion})'
-                    : 'Versi Resmi Meta • Terpasang')
-                : 'Aplikasi utama WhatsApp resmi dari Meta',
-            isInstalled: _status.isWhatsAppInstalled,
-            packageName: 'com.whatsapp',
-            appName: 'WhatsApp',
-            isDark: isDark,
-          ),
-          Divider(
-            height: 1,
-            indent: 16,
-            endIndent: 16,
-            color: isDark ? const Color(0x24FFFFFF) : const Color(0x1F000000),
-          ),
-
-          // 2. WhatsApp Business
-          _buildAppTile(
-            title: 'WhatsApp Business',
-            subtitle: _status.isBusinessInstalled
-                ? (_status.businessVersion.isNotEmpty
-                    ? 'Versi Bisnis Resmi Meta (${_status.businessVersion})'
-                    : 'Versi Bisnis Resmi Meta • Terpasang')
-                : 'Untuk akun bisnis & komunikasi profesional',
-            isInstalled: _status.isBusinessInstalled,
-            packageName: 'com.whatsapp.w4b',
-            appName: 'WhatsApp Business',
-            isDark: isDark,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildClonesCard(bool isDark) {
-    final clones = _status.clones;
-
-    if (clones.isNotEmpty) {
-      return _LiquidGlassCard(
-        borderRadius: 5,
-        child: Column(
-          children: clones.asMap().entries.map((entry) {
-            final idx = entry.key;
-            final item = entry.value;
-            final isLast = idx == clones.length - 1;
-
-            return Column(
-              children: [
-                _buildAppTile(
-                  title: item.name,
-                  subtitle: item.version.isNotEmpty
-                      ? 'Klon/Mod Terdeteksi (${item.version})'
-                      : 'Klon/Mod Terdeteksi • Siap menerima stiker',
-                  isInstalled: true,
-                  packageName: item.packageName,
-                  appName: item.name,
-                  isDark: isDark,
-                ),
-                if (!isLast)
-                  Divider(
-                    height: 1,
-                    indent: 16,
-                    endIndent: 16,
-                    color: isDark ? const Color(0x24FFFFFF) : const Color(0x1F000000),
-                  ),
-              ],
-            );
-          }).toList(),
-        ),
-      );
-    }
-
-    return _LiquidGlassCard(
-      borderRadius: 5,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: Colors.white.withAlpha(20),
-            ),
-            child: const Icon(
-              Icons.layers_outlined,
-              size: 20,
-              color: Color(0xFFCFD8DC),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Tidak Ada WhatsApp Duplikat',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13.5,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Deteksi otomatis mendukung Dual Messenger & varian klon lainnya jika terpasang.',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11.5,
-                    color: isDark ? Colors.grey[300] : Colors.grey[700],
-                    height: 1.35,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-
-  Widget _buildAppTile({
+  Widget _buildVariantRow({
+    required StickoColors c,
+    required Key rowKey,
+    required WhatsAppLogoVariant logoVariant,
     required String title,
     required String subtitle,
     required bool isInstalled,
-    required String packageName,
-    required String appName,
-    required bool isDark,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  title,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14.5,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  subtitle,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12,
-                    color: isDark ? Colors.grey[300] : Colors.grey[700],
-                    height: 1.3,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          _buildCapsuleButton(
-            isInstalled: isInstalled,
-            onTap: () {
-              if (isInstalled) {
-                _openApp(packageName, appName);
-              } else {
-                _openPlayStore(packageName, appName);
-              }
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCapsuleButton({
-    required bool isInstalled,
+    required bool isSelected,
     required VoidCallback onTap,
   }) {
-    final color = isInstalled
-        ? const Color(0xFF25D366) // Green for installed/active
-        : const Color(0xFFE53935); // Red for uninstalled/link
+    final badgeText = !isInstalled
+        ? 'Tidak ada'
+        : (isSelected ? 'Dipilih' : 'Pilih');
 
-    final text = isInstalled ? 'Aktif' : 'Kaitkan';
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(30),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeInOut,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(30),
-          color: color,
-          boxShadow: [
-            BoxShadow(
-              color: color.withAlpha(isInstalled ? 90 : 120),
-              blurRadius: 10,
-              offset: const Offset(0, 3),
-            ),
-          ],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              isInstalled ? Icons.check_rounded : Icons.link_rounded,
-              size: 14,
-              color: Colors.white,
-            ),
-            const SizedBox(width: 5),
-            Text(
-              text,
-              style: GoogleFonts.plusJakartaSans(
-                fontWeight: FontWeight.bold,
-                fontSize: 12.5,
-                color: Colors.white,
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: rowKey,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: isInstalled
+                      ? WhatsAppLogo.waGreen.withAlpha(isSelected ? 40 : 24)
+                      : c.surfaceContainer,
+                  borderRadius: BorderRadius.circular(12),
+                  border: isSelected && isInstalled
+                      ? Border.all(
+                          color: WhatsAppLogo.waGreen.withAlpha(140),
+                          width: 1.2,
+                        )
+                      : null,
+                ),
+                alignment: Alignment.center,
+                child: WhatsAppLogo(
+                  variant: logoVariant,
+                  brandColored: isInstalled,
+                  size: 22,
+                  color: isInstalled ? null : c.onSurfaceVariant,
+                  innerColor: isInstalled ? Colors.white : c.surfaceContainer,
+                ),
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Liquid Glass card with real-time backdrop blur, reflection gradient,
-/// and frosted border styling, matching the app design system.
-class _LiquidGlassCard extends StatelessWidget {
-  final Widget child;
-  final double borderRadius;
-  final EdgeInsetsGeometry? padding;
-
-  const _LiquidGlassCard({
-    required this.child,
-    this.borderRadius = 5,
-    this.padding,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final radius = BorderRadius.circular(borderRadius);
-
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withAlpha(isDark ? 80 : 25),
-            blurRadius: 20,
-            offset: const Offset(0, 6),
-          ),
-          BoxShadow(
-            color: const Color(0xFFF09A06).withAlpha(isDark ? 10 : 6),
-            blurRadius: 16,
-            offset: const Offset(0, 0),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              borderRadius: radius,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: isDark
-                    ? const [
-                        Color(0x28FFFFFF),
-                        Color(0x751E2B32),
-                        Color(0xB0111B21),
-                      ]
-                    : const [
-                        Color(0xD9FFFFFF),
-                        Color(0xB3FFFFFF),
-                        Color(0x80F4F6F8),
-                      ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: c.onSurface,
+                        height: 1.3,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        color: c.onSurfaceVariant,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            child: child,
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: isSelected && isInstalled
+                      ? c.primary
+                      : c.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(999),
+                  border: isSelected && isInstalled
+                      ? null
+                      : Border.all(color: c.outlineVariant.withAlpha(110)),
+                ),
+                child: Text(
+                  badgeText,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: isSelected && isInstalled
+                        ? c.onPrimary
+                        : (isInstalled ? c.onSurface : c.onSurfaceVariant),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

@@ -3,8 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sticker_flutter/config/developer_sticker_packs.dart';
+import 'package:sticker_flutter/services/app_preferences_service.dart';
 import 'package:sticker_flutter/services/app_update_notification_service.dart';
 import 'package:sticker_flutter/services/app_update_service.dart';
+import 'package:sticker_flutter/services/sticker_pack_manager.dart';
+import 'package:sticker_flutter/services/whatsapp_stickers_service.dart';
 import 'package:sticker_flutter/ui/screens/home_screen.dart';
 
 void main() {
@@ -321,9 +325,9 @@ void main() {
       final changelog = AppUpdateService.parseChangelog(data);
       expect(changelog, isNotEmpty);
       expect(changelog, equals(AppUpdateService.defaultChangelog));
-      expect(changelog.any((e) => e.toLowerCase().contains('stiker-anime-1')), isTrue);
-      expect(changelog.any((e) => e.toLowerCase().contains('chatbot')), isTrue);
-      expect(changelog.any((e) => e.toLowerCase().contains('stiker video audio')), isTrue);
+      expect(changelog.any((e) => e.toLowerCase().contains('sticko 2.0')), isTrue);
+      expect(changelog.any((e) => e.toLowerCase().contains('stiker teks brat')), isTrue);
+      expect(changelog.any((e) => e.toLowerCase().contains('stiker-kartun-1')), isTrue);
       expect(changelog.any((e) => e.toLowerCase().contains('perbaikan')), isTrue);
     });
 
@@ -367,12 +371,394 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Perbarui Sekarang'), findsOneWidget);
+      expect(find.text('Nanti'), findsNothing);
 
-      await tester.tap(find.text('Nanti'));
+      // Tapping outside modal barrier must NOT dismiss the update dialog
+      await tester.tapAt(const Offset(5, 5));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Perbarui Sekarang'), findsNothing);
+      expect(find.text('Perbarui Sekarang'), findsOneWidget);
     });
+  });
+
+  group('Categorized Status Bar Notifications & Quiet Hours Tests', () {
+    late Directory tempDir;
+
+    setUp(() async {
+      tempDir = await Directory.systemTemp.createTemp('notif_categories_test_');
+      AppPreferencesService().resetForTesting(customDir: tempDir.path);
+    });
+
+    tearDown(() async {
+      AppPreferencesService().resetForTesting();
+      if (tempDir.existsSync()) {
+        tempDir.deleteSync(recursive: true);
+      }
+    });
+
+    test('All notification categories post to status bar when enabled and block during quiet hours (22:00-07:00)', () async {
+      final calls = <Map<String, dynamic>>[];
+      notificationService.setMockHandler((method, arguments) async {
+        calls.add({'method': method, 'args': arguments});
+        return true;
+      });
+
+      final prefs = AppPreferencesService();
+      final daytime = DateTime(2026, 12, 6, 14, 0);
+      final night = DateTime(2026, 12, 6, 23, 30);
+
+      // Backup & export is OFF by default -> must not fire
+      expect(
+        await notificationService.showBackupExportNotification(
+          title: 'Backup',
+          message: 'Selesai',
+          now: daytime,
+        ),
+        isFalse,
+      );
+
+      // Enable backup & export + quiet hours
+      await prefs.setNotificationPreference(
+        creatorPacks: true,
+        developerPicks: true,
+        weeklyPacks: true,
+        backupExport: true,
+        quietHours: true,
+      );
+
+      // During quiet hours (23:30) ALL categories must be blocked
+      expect(
+        await notificationService.showCreatorPackNotification(
+          packName: 'Pack Lucu',
+          publisher: 'pkri • Sticko',
+          packId: 'p1',
+          now: night,
+        ),
+        isFalse,
+      );
+      expect(
+        await notificationService.showDeveloperPicksNotification(
+          packNames: const ['Stiker-Kucing-1'],
+          totalStickers: 30,
+          now: night,
+        ),
+        isFalse,
+      );
+      expect(
+        await notificationService.showWeeklyPacksNotification(now: night),
+        isFalse,
+      );
+      expect(
+        await notificationService.showBackupExportNotification(
+          title: 'Arsip Tersimpan',
+          message: '1 paket',
+          now: night,
+        ),
+        isFalse,
+      );
+      expect(
+        calls.where((c) => c['method'] == 'showStatusNotification'),
+        isEmpty,
+      );
+
+      // During daytime (14:00) ALL 4 categories must post to status bar on their channels
+      expect(
+        await notificationService.showCreatorPackNotification(
+          packName: 'Pack Lucu',
+          publisher: 'pkri • Sticko',
+          packId: 'p1',
+          now: daytime,
+        ),
+        isTrue,
+      );
+      expect(
+        await notificationService.showDeveloperPicksNotification(
+          packNames: const ['Stiker-Kucing-1'],
+          totalStickers: 30,
+          firstPackId: DeveloperStickerPacks.packs.first.identifier,
+          now: daytime,
+        ),
+        isTrue,
+      );
+      expect(
+        await notificationService.showWeeklyPacksNotification(now: daytime),
+        isTrue,
+      );
+      expect(
+        await notificationService.showBackupExportNotification(
+          title: 'Arsip Tersimpan',
+          message: '1 paket',
+          now: daytime,
+        ),
+        isTrue,
+      );
+
+      final posted = calls
+          .where((c) => c['method'] == 'showStatusNotification')
+          .toList();
+      expect(posted.length, equals(4));
+      expect(
+        posted.map((e) => (e['args'] as Map)['notificationId']).toList(),
+        equals([
+          AppUpdateNotificationService.creatorPackNotificationId,
+          AppUpdateNotificationService.developerPicksNotificationId,
+          AppUpdateNotificationService.weeklyPacksNotificationId,
+          AppUpdateNotificationService.backupExportNotificationId,
+        ]),
+      );
+      expect(
+        (posted.last['args'] as Map)['channelId'],
+        equals(AppUpdateNotificationService.backupChannelId),
+      );
+    });
+
+    test('Startup notifies unseen developer picks once and fires weekly digest after 7 days', () async {
+      final postedIds = <int>[];
+      Map<String, dynamic>? syncedSchedule;
+
+      notificationService.setMockHandler((method, arguments) async {
+        if (method == 'showStatusNotification' && arguments != null) {
+          postedIds.add(arguments['notificationId'] as int);
+        } else if (method == 'syncWeeklyNotificationSchedule' &&
+            arguments != null) {
+          syncedSchedule = Map<String, dynamic>.from(arguments);
+        }
+        return true;
+      });
+
+      final devPack = StickerPack(
+        identifier: DeveloperStickerPacks.packs.first.identifier,
+        name: 'Stiker-Kucing-1',
+        publisher: 'pkri • Sticko',
+        trayImageFile: 'tray.png',
+        stickers: const [
+          StickerItem(imageFileName: 's1.webp', emojis: ['🐱']),
+        ],
+      );
+
+      final day1 = DateTime(2026, 12, 1, 10, 0);
+      await notificationService.checkContentNotificationsOnStartup(
+        packs: [devPack],
+        now: day1,
+      );
+
+      expect(syncedSchedule?['enabled'], isTrue);
+      // Day 1: developer pick notified once, weekly baseline initialized (not spammed on first launch)
+      expect(
+        postedIds,
+        equals([AppUpdateNotificationService.developerPicksNotificationId]),
+      );
+
+      // Day 2: developer pick already seen & <7 days since weekly baseline -> no duplicate notifications
+      postedIds.clear();
+      await notificationService.checkContentNotificationsOnStartup(
+        packs: [devPack],
+        now: day1.add(const Duration(days: 2)),
+      );
+      expect(postedIds, isEmpty);
+
+      // Day 8 (>= 7 days): weekly notification fires cleanly
+      await notificationService.checkContentNotificationsOnStartup(
+        packs: [devPack],
+        now: day1.add(const Duration(days: 8)),
+      );
+      expect(
+        postedIds,
+        equals([AppUpdateNotificationService.weeklyPacksNotificationId]),
+      );
+    });
+
+    test(
+      'Startup notifies unseen undownloaded developer templates (manual-download mode) and newly added future templates',
+      () async {
+        final postedArgs = <Map<String, dynamic>>[];
+        notificationService.setMockHandler((method, arguments) async {
+          if (method == 'showStatusNotification' && arguments != null) {
+            postedArgs.add(Map<String, dynamic>.from(arguments));
+          }
+          return true;
+        });
+
+        final day1 = DateTime(2026, 12, 11, 10, 0);
+        // packs is EMPTY (user has not manually downloaded any developer pack yet!)
+        await notificationService.checkContentNotificationsOnStartup(
+          packs: const [],
+          developerTemplates: const [
+            DeveloperStickerPackTemplate(
+              identifier: 'dev_stiker_kartun_1',
+              name: 'Stiker-Kartun-1',
+              assetFolder: 'lib/images/template-3',
+            ),
+            DeveloperStickerPackTemplate(
+              identifier: 'dev_stiker_gif_2',
+              name: 'Stiker-Gif-2',
+              assetFolder: 'lib/images/template-5(gif)',
+              animatedStickerPack: true,
+            ),
+          ],
+          now: day1,
+        );
+
+        expect(postedArgs.length, equals(1));
+        expect(
+          postedArgs.first['notificationId'],
+          equals(AppUpdateNotificationService.developerPicksNotificationId),
+        );
+        // Newest template is highlighted first
+        expect(postedArgs.first['packId'], equals('dev_stiker_gif_2'));
+        expect(postedArgs.first['body'], contains('Stiker-Gif-2'));
+
+        // Next launch with same templates -> no duplicate notification
+        postedArgs.clear();
+        await notificationService.checkContentNotificationsOnStartup(
+          packs: const [],
+          developerTemplates: const [
+            DeveloperStickerPackTemplate(
+              identifier: 'dev_stiker_kartun_1',
+              name: 'Stiker-Kartun-1',
+              assetFolder: 'lib/images/template-3',
+            ),
+            DeveloperStickerPackTemplate(
+              identifier: 'dev_stiker_gif_2',
+              name: 'Stiker-Gif-2',
+              assetFolder: 'lib/images/template-5(gif)',
+              animatedStickerPack: true,
+            ),
+          ],
+          now: day1.add(const Duration(hours: 3)),
+        );
+        expect(postedArgs, isEmpty);
+
+        // Future update adds template-6 -> fires notification immediately
+        await notificationService.checkContentNotificationsOnStartup(
+          packs: const [],
+          developerTemplates: const [
+            DeveloperStickerPackTemplate(
+              identifier: 'dev_stiker_kartun_1',
+              name: 'Stiker-Kartun-1',
+              assetFolder: 'lib/images/template-3',
+            ),
+            DeveloperStickerPackTemplate(
+              identifier: 'dev_stiker_gif_2',
+              name: 'Stiker-Gif-2',
+              assetFolder: 'lib/images/template-5(gif)',
+              animatedStickerPack: true,
+            ),
+            DeveloperStickerPackTemplate(
+              identifier: 'dev_stiker_baru_6',
+              name: 'Stiker-Baru-6',
+              assetFolder: 'lib/images/template-3',
+            ),
+          ],
+          now: day1.add(const Duration(days: 1)),
+        );
+        expect(postedArgs.length, equals(1));
+        expect(postedArgs.first['packId'], equals('dev_stiker_baru_6'));
+        expect(postedArgs.first['body'], contains('Stiker-Baru-6'));
+      },
+    );
+
+    test(
+      'Developer pack manual download streams synchronized progress bar to status bar and supports status-bar Batal cancel action',
+      () async {
+        final progressCalls = <Map<String, dynamic>>[];
+        final completeCalls = <Map<String, dynamic>>[];
+        final cancelCalls = <Map<String, dynamic>>[];
+
+        notificationService.setMockHandler((method, arguments) async {
+          if (method == 'updatePackDownloadProgress' && arguments != null) {
+            progressCalls.add(Map<String, dynamic>.from(arguments));
+          } else if (method == 'showPackDownloadComplete' && arguments != null) {
+            completeCalls.add(Map<String, dynamic>.from(arguments));
+          } else if (method == 'cancelPackDownloadNotification' &&
+              arguments != null) {
+            cancelCalls.add(Map<String, dynamic>.from(arguments));
+          }
+          return true;
+        });
+
+        final tempDir = await Directory.systemTemp.createTemp('dev_dl_notif_');
+        addTearDown(() {
+          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+        });
+
+        final manager = StickerPackManager();
+        manager.resetForTesting();
+        await manager.initialize(
+          customStickersDir: tempDir.path,
+          force: true,
+          developerTemplates: const [
+            DeveloperStickerPackTemplate(
+              identifier: 'dev_stiker_kartun_1',
+              name: 'Stiker-Kartun-1',
+              assetFolder: 'lib/images/template-3',
+              assetFiles: [
+                'lib/images/template-3/image.png',
+                'lib/images/template-3/image copy 2.png',
+                'lib/images/template-3/image copy 5.png',
+              ],
+            ),
+            DeveloperStickerPackTemplate(
+              identifier: 'dev_stiker_cancel_test',
+              name: 'Stiker-Cancel-Test',
+              assetFolder: 'lib/images/template-3',
+              assetFiles: [
+                'lib/images/template-3/image.png',
+                'lib/images/template-3/image copy 2.png',
+                'lib/images/template-3/image copy 5.png',
+                'lib/images/template-3/image copy 10.png',
+                'lib/images/template-3/image copy 11.png',
+                'lib/images/template-3/image copy 12.png',
+              ],
+            ),
+          ],
+        );
+
+        // 1. Full manual download -> streams progress to status bar and posts completion
+        final downloaded =
+            await manager.downloadDeveloperPack('dev_stiker_kartun_1');
+        expect(downloaded, isNotNull);
+        expect(progressCalls, isNotEmpty);
+        expect(progressCalls.first['packId'], equals('dev_stiker_kartun_1'));
+        expect(progressCalls.first['packName'], equals('Stiker-Kartun-1'));
+        expect(completeCalls.length, equals(1));
+        expect(completeCalls.first['packId'], equals('dev_stiker_kartun_1'));
+        expect(completeCalls.first['stickerCount'], equals(3));
+
+        // 2. Cancelling from status bar ("Batal" action) aborts download & cleans partial dir
+        progressCalls.clear();
+        cancelCalls.clear();
+        bool triggeredCancel = false;
+        void cancelOnFirstTick() {
+          if (!triggeredCancel &&
+              manager.isDownloadingDeveloperPack('dev_stiker_cancel_test')) {
+            triggeredCancel = true;
+            notificationService
+                .simulateDeveloperPackDownloadCancel('dev_stiker_cancel_test');
+          }
+        }
+
+        manager.addListener(cancelOnFirstTick);
+        final cancelledResult =
+            await manager.downloadDeveloperPack('dev_stiker_cancel_test');
+        manager.removeListener(cancelOnFirstTick);
+
+        expect(cancelledResult, isNull);
+        expect(
+          manager.wasDeveloperDownloadCancelled('dev_stiker_cancel_test'),
+          isTrue,
+        );
+        expect(
+          manager.isDeveloperPackDownloaded('dev_stiker_cancel_test'),
+          isFalse,
+        );
+        expect(
+          Directory('${tempDir.path}/dev_stiker_cancel_test').existsSync(),
+          isFalse,
+        );
+        expect(cancelCalls, isNotEmpty);
+      },
+    );
   });
 }
 

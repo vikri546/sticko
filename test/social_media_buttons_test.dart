@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sticker_flutter/config/social_links.dart';
 import 'package:sticker_flutter/ui/screens/account_screen.dart';
+import 'package:sticker_flutter/ui/screens/social_support_screen.dart';
 import 'package:sticker_flutter/ui/widgets/app_notification.dart';
 import 'package:sticker_flutter/ui/widgets/social_media_buttons.dart';
 
@@ -69,7 +70,7 @@ void main() {
   });
 
   group('AccountScreen Social Buttons & Footer Replacement Tests', () {
-    testWidgets('Replaces old footer text with SocialMediaButtonsRow in AccountScreen', (
+    testWidgets('Footer only keeps copyright and moves Social & Support Me into dedicated page', (
       WidgetTester tester,
     ) async {
       SocialLinks.resetForTesting();
@@ -78,41 +79,88 @@ void main() {
       addTearDown(() => tester.view.resetPhysicalSize());
 
       await tester.pumpWidget(
-        const MaterialApp(
-          home: AccountScreen(showAppBar: true),
+        MaterialApp(
+          theme: ThemeData(splashFactory: InkRipple.splashFactory),
+          home: const AccountScreen(showAppBar: true),
         ),
       );
       await tester.pump();
 
-      // Verify old footer string is removed
-      expect(find.text('Sticker Maker v1.0.0+1 • Made with Flutter'), findsNothing);
+      // Scroll to bottom footer
+      await tester.scrollUntilVisible(
+        find.textContaining('Sticko. All rights reserved.'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
 
-      // Verify SocialMediaButtonsRow, "Support Me" button, and Copyright text are present
-      expect(find.byType(SocialMediaButtonsRow), findsOneWidget);
-      expect(find.byTooltip('Instagram'), findsOneWidget);
-      expect(find.byTooltip('Facebook'), findsOneWidget);
-      expect(find.byTooltip('TikTok'), findsOneWidget);
-      expect(find.byTooltip('Twitter / X'), findsOneWidget);
-      expect(find.byTooltip('LinkedIn'), findsOneWidget);
-      expect(find.text('Support Me'), findsOneWidget);
+      // Footer no longer renders inline SocialMediaButtonsRow or Support Me text button
+      expect(find.byType(SocialMediaButtonsRow), findsNothing);
+      expect(find.text('Support Me'), findsNothing);
       expect(find.textContaining('Sticko. All rights reserved.'), findsOneWidget);
 
-      // Tapping an empty social / support link displays feedback notification
-      await tester.tap(find.text('Support Me'));
+      // Dedicated menu button opens SocialSupportScreen where empty Support Me link shows feedback
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('social_support_menu_button')),
+        -300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.byKey(const Key('social_support_menu_button')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('support_me_primary_btn')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byType(NotificationIconButton), findsOneWidget);
-
-      // Tap NotificationIconButton to expand and reveal message text
-      await tester.tap(find.byType(NotificationIconButton));
-      await tester.pumpAndSettle();
-
       expect(find.text('Tautan Support Me belum diisi.'), findsOneWidget);
 
       // Clean up overlay timer
       AppNotification.dismiss();
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('Navigates from AccountScreen button to SocialSupportScreen and displays channels', (
+      WidgetTester tester,
+    ) async {
+      SocialLinks.resetForTesting(
+        instagram: 'https://instagram.com/sticko.id',
+        tiktok: 'https://tiktok.com/@sticko.id',
+        supportMe: 'https://saweria.co/sticko',
+      );
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(splashFactory: InkRipple.splashFactory),
+          home: const AccountScreen(showAppBar: true),
+        ),
+      );
+      await tester.pump();
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('social_support_menu_button')),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sosmed & Support Me'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('social_support_menu_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SocialSupportScreen), findsOneWidget);
+      expect(find.text('Dukung Pengembangan Sticko'), findsOneWidget);
+      expect(find.text('Buka Support Me'), findsOneWidget);
+      expect(find.byKey(const Key('support_me_copy_btn')), findsOneWidget);
+      expect(find.text('Instagram'), findsOneWidget);
+      expect(find.text('@sticko.id'), findsNWidgets(2));
+      expect(find.text('TikTok'), findsOneWidget);
+      expect(find.text('Twitter / X'), findsOneWidget);
+      expect(find.text('Facebook'), findsOneWidget);
+      expect(find.text('LinkedIn'), findsOneWidget);
     });
   });
 }

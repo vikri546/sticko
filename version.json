@@ -1,16 +1,16 @@
 {
-  "latest_version": "1.0.9+10",
+  "latest_version": "2.0.1+11",
   "min_required_version": "1.0.0",
-  "release_tag": "sticko-7",
+  "release_tag": "sticko-8",
   "title": "Pembaruan Sticko Tersedia",
-  "message": "Versi terbaru Sticko telah tersedia. Ketuk untuk memperbarui aplikasi.",
+  "message": "Sticko v2.0.1 telah tersedia dengan desain baru, Stiker Brat, dan paket kurasi terbaru.",
   "changelog": [
-    "Fitur: Koleksi stiker bawaan developer ke-2 (Stiker-Anime-1 oleh pkri, 30 stiker) di halaman Explore",
-    "Fitur: Modal konfirmasi informasi ekspor tanpa suara saat menambahkan koleksi Stiker Video Audio ke WhatsApp",
-    "Fitur: Pembaruan Chatbot WhatsApp Sticko — Stiker & Media Studio (!menu, !sa, !s, !wm, !toimg, !tovid, !tomp3, !tovn, !smeme) dengan banner 4K 16:9",
-    "Perbaikan: Stabilitas pengiriman & pemutaran Stiker Audio WhatsApp melalui unggahan media atomik dan sinkronisasi sesi otomatis",
-    "Perbaikan: Kerapian tata letak dialog, badge header koleksi, serta validasi lintas perintah pada Chatbot Sticko"
+    "Fitur: Desain ulang antarmuka Sticko 2.0 di Beranda, Koleksi, Profil, Editor Stiker, Pindai Duplikat, dan Modal Pembaruan",
+    "Fitur: Pembuatan Stiker Teks Brat (di aplikasi & perintah !brat Chatbot WA) serta opsi ganti logo aplikasi",
+    "Fitur: 3 paket developer baru (Stiker-Kartun-1, Stiker-Gif-1, Stiker-Gif-2) dengan unduh manual berprogres & auto-crop 1:1",
+    "Fitur: Pindai Stiker Duplikat offline, halaman Sosmed & Support Me, tombol Channel WA Sticko, dan cek update latar belakang",
+    "Perbaikan: Editor stiker (Fit/Penuh/Bulat, zoom presisi, drag teks), ikon notifikasi bilah status release, serta stabilitas Chatbot WA"
   ],
-  "apk_url": "https://github.com/vikri546/sticko/releases/download/sticko-7/sticko-app-1.0.9.apk",
+  "apk_url": "https://github.com/vikri546/sticko/releases/download/sticko-8/sticko-app-2.0.1.apk",
   "is_force_update": false
 }

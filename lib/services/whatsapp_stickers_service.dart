@@ -10,21 +10,67 @@ import 'package:url_launcher/url_launcher.dart';
 class StickerItem {
   final String imageFileName;
   final List<String> emojis;
+  final List<String> tags;
+  final List<String> manualTags;
   final String? audioFileName;
   final int? durationMs;
+  final String? bratText;
+  final bool? bratWhiteBackground;
+  final bool? bratLowercase;
+  final bool? bratJustify;
+  final bool? bratBlur;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
   const StickerItem({
     required this.imageFileName,
     this.emojis = const ['😀'],
+    this.tags = const [],
+    this.manualTags = const [],
     this.audioFileName,
     this.durationMs,
+    this.bratText,
+    this.bratWhiteBackground,
+    this.bratLowercase,
+    this.bratJustify,
+    this.bratBlur,
     this.createdAt,
     this.updatedAt,
   });
 
   bool get hasAudio => audioFileName != null && audioFileName!.isNotEmpty;
+
+  StickerItem copyWith({
+    String? imageFileName,
+    List<String>? emojis,
+    List<String>? tags,
+    List<String>? manualTags,
+    String? audioFileName,
+    int? durationMs,
+    String? bratText,
+    bool? bratWhiteBackground,
+    bool? bratLowercase,
+    bool? bratJustify,
+    bool? bratBlur,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) {
+    return StickerItem(
+      imageFileName: imageFileName ?? this.imageFileName,
+      emojis: emojis ?? this.emojis,
+      tags: tags ?? this.tags,
+      manualTags: manualTags ?? this.manualTags,
+      audioFileName: audioFileName ?? this.audioFileName,
+      durationMs: durationMs ?? this.durationMs,
+      bratText: bratText ?? this.bratText,
+      bratWhiteBackground: bratWhiteBackground ?? this.bratWhiteBackground,
+      bratLowercase: bratLowercase ?? this.bratLowercase,
+      bratJustify: bratJustify ?? this.bratJustify,
+      bratBlur: bratBlur ?? this.bratBlur,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
 
   /// Resolves the creation timestamp from [createdAt], filename microsecond pattern, or file metadata.
   DateTime? resolveCreatedAt([String? filePath]) {
@@ -64,9 +110,17 @@ class StickerItem {
   Map<String, dynamic> toJson() => {
         'image_file': imageFileName,
         'emojis': emojis,
+        if (tags.isNotEmpty) 'tags': tags,
+        if (manualTags.isNotEmpty) 'manual_tags': manualTags,
         if (audioFileName != null && audioFileName!.isNotEmpty)
           'audio_file': audioFileName,
         if (durationMs != null) 'duration_ms': durationMs,
+        if (bratText != null) 'brat_text': bratText,
+        if (bratWhiteBackground != null)
+          'brat_white_bg': bratWhiteBackground,
+        if (bratLowercase != null) 'brat_lowercase': bratLowercase,
+        if (bratJustify != null) 'brat_justify': bratJustify,
+        if (bratBlur != null) 'brat_blur': bratBlur,
         if (createdAt != null) 'created_at': createdAt!.toIso8601String(),
         if (updatedAt != null) 'updated_at': updatedAt!.toIso8601String(),
       };
@@ -80,8 +134,23 @@ class StickerItem {
               ?.map((e) => e.toString())
               .toList() ??
           ['😀'],
+      tags: (json['tags'] as List<dynamic>?)
+              ?.map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList() ??
+          const [],
+      manualTags: (json['manual_tags'] as List<dynamic>?)
+              ?.map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList() ??
+          const [],
       audioFileName: json['audio_file'] as String?,
       durationMs: (json['duration_ms'] as num?)?.toInt(),
+      bratText: json['brat_text'] as String?,
+      bratWhiteBackground: json['brat_white_bg'] as bool?,
+      bratLowercase: json['brat_lowercase'] as bool?,
+      bratJustify: json['brat_justify'] as bool?,
+      bratBlur: json['brat_blur'] as bool?,
       createdAt: createdRaw != null ? DateTime.tryParse(createdRaw) : null,
       updatedAt: updatedRaw != null ? DateTime.tryParse(updatedRaw) : null,
     );
@@ -150,7 +219,11 @@ class StickerPack {
   final bool avoidCache;
   final bool animatedStickerPack;
   final bool videoAudioStickerPack;
+  final bool bratStickerPack;
   final bool isDeveloperPack;
+  final bool isFavorite;
+  final List<String> tags;
+  final DateTime? updatedAt;
   final List<StickerItem> stickers;
 
   const StickerPack({
@@ -162,7 +235,11 @@ class StickerPack {
     this.avoidCache = false,
     this.animatedStickerPack = false,
     this.videoAudioStickerPack = false,
+    this.bratStickerPack = false,
     this.isDeveloperPack = false,
+    this.isFavorite = false,
+    this.tags = const [],
+    this.updatedAt,
     this.stickers = const [],
   });
 
@@ -170,6 +247,34 @@ class StickerPack {
 
   int get remainingStickersNeeded =>
       stickers.length < 3 ? 3 - stickers.length : 0;
+
+  /// All distinct hashtags associated with this pack and its stickers.
+  List<String> get allTags {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final t in tags) {
+      final clean = t.trim();
+      if (clean.isNotEmpty && seen.add(clean.toLowerCase())) {
+        out.add(clean);
+      }
+    }
+    for (final s in stickers) {
+      for (final t in s.tags) {
+        final clean = t.trim();
+        if (clean.isNotEmpty && seen.add(clean.toLowerCase())) {
+          out.add(clean);
+        }
+      }
+    }
+    return out;
+  }
+
+  String get typeLabel {
+    if (videoAudioStickerPack) return 'Audio';
+    if (animatedStickerPack) return 'Animasi';
+    if (bratStickerPack) return 'Brat';
+    return 'Statis';
+  }
 
   StickerPack copyWith({
     String? identifier,
@@ -180,7 +285,11 @@ class StickerPack {
     bool? avoidCache,
     bool? animatedStickerPack,
     bool? videoAudioStickerPack,
+    bool? bratStickerPack,
     bool? isDeveloperPack,
+    bool? isFavorite,
+    List<String>? tags,
+    DateTime? updatedAt,
     List<StickerItem>? stickers,
   }) {
     return StickerPack(
@@ -193,7 +302,11 @@ class StickerPack {
       animatedStickerPack: animatedStickerPack ?? this.animatedStickerPack,
       videoAudioStickerPack:
           videoAudioStickerPack ?? this.videoAudioStickerPack,
+      bratStickerPack: bratStickerPack ?? this.bratStickerPack,
       isDeveloperPack: isDeveloperPack ?? this.isDeveloperPack,
+      isFavorite: isFavorite ?? this.isFavorite,
+      tags: tags ?? this.tags,
+      updatedAt: updatedAt ?? this.updatedAt,
       stickers: stickers ?? this.stickers,
     );
   }
@@ -207,7 +320,11 @@ class StickerPack {
         'avoid_cache': avoidCache,
         'animated_sticker_pack': animatedStickerPack || videoAudioStickerPack,
         'video_audio_sticker_pack': videoAudioStickerPack,
+        if (bratStickerPack) 'brat_sticker_pack': bratStickerPack,
         'is_developer_pack': isDeveloperPack,
+        if (isFavorite) 'is_favorite': isFavorite,
+        if (tags.isNotEmpty) 'tags': tags,
+        if (updatedAt != null) 'updated_at': updatedAt!.toIso8601String(),
         'stickers': stickers.map((s) => s.toJson()).toList(),
       };
 
@@ -215,6 +332,9 @@ class StickerPack {
     final isVideoAudio = json['video_audio_sticker_pack'] as bool? ?? false;
     final isAnimated =
         (json['animated_sticker_pack'] as bool? ?? false) || isVideoAudio;
+    final isBrat =
+        (json['brat_sticker_pack'] as bool? ?? false) && !isAnimated;
+    final updatedRaw = json['updated_at'] as String?;
     return StickerPack(
       identifier: json['identifier'] as String,
       name: json['name'] as String,
@@ -224,7 +344,15 @@ class StickerPack {
       avoidCache: json['avoid_cache'] as bool? ?? false,
       animatedStickerPack: isAnimated,
       videoAudioStickerPack: isVideoAudio,
+      bratStickerPack: isBrat,
       isDeveloperPack: json['is_developer_pack'] as bool? ?? false,
+      isFavorite: json['is_favorite'] as bool? ?? false,
+      tags: (json['tags'] as List<dynamic>?)
+              ?.map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList() ??
+          const [],
+      updatedAt: updatedRaw != null ? DateTime.tryParse(updatedRaw) : null,
       stickers: (json['stickers'] as List<dynamic>?)
               ?.map((s) => StickerItem.fromJson(s as Map<String, dynamic>))
               .toList() ??
@@ -271,6 +399,10 @@ class WhatsAppStickersService {
   @visibleForTesting
   static Future<bool> Function()? mockConnectivityChecker;
 
+  /// Optional override for testing Wi-Fi connectivity status (used by backupWifiOnly).
+  @visibleForTesting
+  static Future<bool> Function()? mockWifiChecker;
+
   /// Reactive path of the sticker audio currently playing (null when stopped).
   static final ValueNotifier<String?> activePlayingAudioPath =
       ValueNotifier<String?>(null);
@@ -297,6 +429,7 @@ class WhatsAppStickersService {
   /// Reset test overrides.
   static void resetForTesting() {
     mockConnectivityChecker = null;
+    mockWifiChecker = null;
     _audioResetTimer?.cancel();
     _audioResetTimer = null;
     activePlayingAudioPath.value = null;
@@ -316,6 +449,26 @@ class WhatsAppStickersService {
     try {
       await _channel.invokeMethod<bool>('cancelExitToast');
     } catch (_) {}
+  }
+
+  /// Checks whether the device is currently connected to Wi-Fi (or Ethernet).
+  static Future<bool> isWifiConnected() async {
+    if (mockWifiChecker != null) {
+      return await mockWifiChecker!();
+    }
+
+    try {
+      final bool? res = await _channel.invokeMethod<bool>('isWifiConnected');
+      if (res != null) {
+        return res;
+      }
+      // If MethodChannel returns null (e.g., unmocked in existing tests), default to true.
+      return true;
+    } on MissingPluginException {
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Checks whether the device has an active Wi-Fi or cellular data signal
@@ -538,11 +691,11 @@ class WhatsAppStickersService {
     }
   }
 
-  /// Extract visual frames and audio track (<= 10s) from a video file natively on Android.
+  /// Extract visual frames and audio track (<= 15s) from a video file natively on Android.
   static Future<ExtractedVideoStickerData> extractVideoStickerWithAudio({
     required String videoPath,
     required String outputDirPath,
-    int maxDurationMs = 10000,
+    int maxDurationMs = 15000,
   }) async {
     try {
       final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
@@ -603,17 +756,17 @@ class WhatsAppStickersService {
     }
   }
 
-  /// Play a sticker's companion audio track natively (capped at [maxDurationMs], default 10s).
+  /// Play a sticker's companion audio track natively (capped at [maxDurationMs], default 15s).
   static Future<bool> playStickerAudio(
     String audioPath, {
-    int maxDurationMs = 10000,
+    int maxDurationMs = 15000,
   }) async {
     _ensureAudioCallbackHandler();
     _audioResetTimer?.cancel();
     _audioResetTimer = null;
 
     try {
-      final cappedMs = maxDurationMs.clamp(500, 10000);
+      final cappedMs = maxDurationMs.clamp(500, 15000);
       final started = await _channel.invokeMethod<bool>(
             'playStickerAudio',
             {
@@ -653,12 +806,113 @@ class WhatsAppStickersService {
   /// Toggle tap-to-play audio for a sticker (plays if stopped, stops if already playing).
   static Future<bool> toggleStickerAudio(
     String audioPath, {
-    int maxDurationMs = 10000,
+    int maxDurationMs = 15000,
   }) async {
     if (activePlayingAudioPath.value == audioPath) {
       await stopStickerAudio();
       return false;
     }
     return playStickerAudio(audioPath, maxDurationMs: maxDurationMs);
+  }
+
+  static int? _cachedAndroidSdkInt;
+
+  /// Return the Android `Build.VERSION.SDK_INT` (cached) or `null` on non-Android platforms.
+  static Future<int?> getAndroidSdkInt() async {
+    if (!Platform.isAndroid) return null;
+    if (_cachedAndroidSdkInt != null) return _cachedAndroidSdkInt;
+    try {
+      final sdk = await _channel.invokeMethod<int>('getAndroidSdkInt');
+      _cachedAndroidSdkInt = sdk;
+      return sdk;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Copy an exported backup ZIP into Android public `Download/Sticko_Backups/`
+  /// via MediaStore (API 29+) or external Downloads (API <= 28).
+  static Future<String?> saveBackupToDownloads({
+    required String sourcePath,
+    required String fileName,
+  }) async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<String>(
+        'saveBackupToDownloads',
+        {
+          'sourcePath': sourcePath,
+          'fileName': fileName,
+        },
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Keep the device screen awake while active sticker processing is running.
+  static Future<bool> setKeepScreenOn(bool enabled) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'setKeepScreenOn',
+        {'enabled': enabled},
+      );
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Switch the Android APK launcher icon between `'classic'` and `'modern'`.
+  static Future<bool> setAppLauncherIcon(String variant) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'setAppLauncherIcon',
+        {'variant': variant},
+      );
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Launch Android's native WhatsApp chooser directly to a chat with prefilled [text].
+  static Future<bool> openWhatsAppChatChooser({
+    required String phone,
+    String text = '!menu',
+    String title = 'Pilih WhatsApp',
+  }) async {
+    try {
+      final opened = await _channel.invokeMethod<bool>(
+        'openWhatsAppChatChooser',
+        {
+          'phone': phone,
+          'text': text,
+          'title': title,
+        },
+      );
+      return opened == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Launch Android's native WhatsApp chooser for a WhatsApp link (e.g. Channel invite URL).
+  static Future<bool> openWhatsAppUrlChooser({
+    required String url,
+    String title = 'Pilih WhatsApp',
+  }) async {
+    try {
+      final opened = await _channel.invokeMethod<bool>(
+        'openWhatsAppUrlChooser',
+        {
+          'url': url,
+          'title': title,
+        },
+      );
+      return opened == true;
+    } catch (_) {
+      return false;
+    }
   }
 }

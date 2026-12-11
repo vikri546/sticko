@@ -1,0 +1,194 @@
+<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"><meta content="mobile_tab" name="shell-type"><title>Notifikasi - Polos Stickers</title><link href="https://fonts.googleapis.com" rel="preconnect"><link crossorigin href="https://fonts.gstatic.com" rel="preconnect"><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&amp;display=swap" rel="stylesheet"><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"><style data-stitch-css-vh="43b89f4d05280fc0===@layer base{html,body{width:100vw;margin:0;padding:0;background-color:#f8f9fa;}body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent;min-height:max(884px,100dvh);}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}main&gt;:first-child{margin-top:0!important;}main&gt;:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}">@layer base{html,body{width:100vw;margin:0;padding:0;background-color:#f8f9fa;}body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent;min-height:max(884px,884px);}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { colors: { "outline": "#76777b", "primary-fixed": "#e3e2e6", "on-surface-variant": "#46464b", "on-tertiary-fixed": "#201b13", "on-secondary-fixed": "#001d32", "outline-variant": "#c7c6cb", "surface": "#f8f9fa", "on-primary-fixed": "#1b1b1f", "on-secondary-fixed-variant": "#2f4960", "tertiary-container": "#201b13", "surface-container-lowest": "#ffffff", "on-tertiary-container": "#8b8278", "background": "#f8f9fa", "surface-container-highest": "#e1e3e4", "inverse-primary": "#c7c6ca", "tertiary-fixed": "#ece1d5", "secondary-fixed-dim": "#afc9e5", "secondary-fixed": "#cde5ff", "on-primary-fixed-variant": "#46464a", "surface-dim": "#d9dadb", "tertiary": "#000000", "error-container": "#ffdad6", "error": "#ba1a1a", "surface-container-low": "#f3f4f5", "on-secondary-container": "#4c657e", "inverse-surface": "#2e3132", "primary": "#000000", "surface-container": "#edeeef", "on-error-container": "#93000a", "on-primary-container": "#848387", "primary-fixed-dim": "#c7c6ca", "tertiary-fixed-dim": "#cfc5b9", "on-secondary": "#ffffff", "on-error": "#ffffff", "secondary-container": "#c8e2ff", "surface-container-high": "#e7e8e9", "surface-tint": "#5e5e62", "on-surface": "#191c1d", "surface-variant": "#e1e3e4", "on-background": "#191c1d", "primary-container": "#1b1b1f", "inverse-on-surface": "#f0f1f2", "secondary": "#476179", "surface-bright": "#f8f9fa", "on-tertiary": "#ffffff", "on-tertiary-fixed-variant": "#4c463d", "on-primary": "#ffffff" }, borderRadius: { "DEFAULT": "0.25rem", "lg": "0.5rem", "xl": "0.75rem", "full": "9999px" }, spacing: { "space-xl": "2rem", "gutter": "0.75rem", "space-lg": "1.5rem", "margin": "1.25rem", "margin-lg": "1.5rem", "gutter-sm": "0.5rem", "space-xs": "0.25rem", "space-md": "1rem", "space-sm": "0.5rem" }, fontFamily: { "body-md": ["Plus Jakarta Sans"], "headline-sm": ["Plus Jakarta Sans"], "display-lg": ["Plus Jakarta Sans"], "display-lg-mobile": ["Plus Jakarta Sans"], "label-sm": ["Plus Jakarta Sans"], "body-sm": ["Plus Jakarta Sans"], "headline-md": ["Plus Jakarta Sans"], "body-lg": ["Plus Jakarta Sans"], "headline-lg": ["Plus Jakarta Sans"] }, fontSize: { "body-md": ["14px", { "lineHeight": "22px", "letterSpacing": "0em", "fontWeight": "400" }], "headline-sm": ["16px", { "lineHeight": "24px", "letterSpacing": "-0.01em", "fontWeight": "600" }], "display-lg": ["36px", { "lineHeight": "44px", "letterSpacing": "-0.03em", "fontWeight": "700" }], "display-lg-mobile": ["28px", { "lineHeight": "36px", "letterSpacing": "-0.02em", "fontWeight": "700" }], "label-sm": ["10px", { "lineHeight": "14px", "letterSpacing": "0.04em", "fontWeight": "700" }], "body-sm": ["12px", { "lineHeight": "18px", "letterSpacing": "0.01em", "fontWeight": "400" }], "headline-md": ["20px", { "lineHeight": "28px", "letterSpacing": "-0.015em", "fontWeight": "600" }], "body-lg": ["16px", { "lineHeight": "26px", "letterSpacing": "-0.005em", "fontWeight": "400" }], "headline-lg": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.02em", "fontWeight": "600" }] } } } };</script></head><body class="bg-surface font-body-md text-on-surface antialiased flex flex-col min-h-[884px] selection:bg-secondary-fixed" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+<!-- Toast Feedback -->
+<div id="notifToast" class="fixed top-14 left-1/2 -translate-x-1/2 z-50 pointer-events-none transition-all duration-300 opacity-0 -translate-y-2 flex items-center gap-2 bg-inverse-surface text-inverse-on-surface px-4 py-2 rounded-full shadow-lg">
+  <span class="material-symbols-outlined text-[18px] text-secondary-fixed">check_circle</span>
+  <span id="notifToastText" class="text-xs font-semibold">Pengaturan notifikasi disimpan</span>
+</div>
+
+<main class="flex flex-col relative w-full pb-28 bg-surface min-h-[884px] pt-safe" data-stitch-vh="min-h-[884px]===min-h-screen">
+  <div class="flex flex-col w-full">
+    <!-- Contextual Header -->
+    <header class="px-margin pt-3 pb-space-md flex items-center gap-3">
+      <a href="../d5c00a0d233848ae949990fda09a3ff6/index.html" aria-label="Kembali ke Profil" class="w-9 h-9 flex items-center justify-center text-on-surface bg-transparent hover:opacity-75 transition-opacity shrink-0">
+        <span class="material-symbols-outlined text-[22px]">arrow_back</span>
+      </a>
+      <div class="flex flex-col flex-1 min-w-0">
+        <h1 class="font-headline-sm text-headline-sm text-on-surface leading-tight truncate">Notifikasi</h1>
+        <p class="font-body-sm text-body-sm text-on-surface-variant truncate">Atur info kreator, versi APK &amp; developer</p>
+      </div>
+    </header>
+
+    <div class="px-margin flex flex-col gap-space-lg">
+      <!-- 1. Konten & Kreator -->
+      <section class="flex flex-col gap-space-sm">
+        <h2 class="font-headline-sm text-headline-sm text-on-surface">Konten &amp; Kreator</h2>
+
+        <div class="bg-surface-container-lowest rounded-2xl shadow-sm border border-outline-variant/20 overflow-hidden divide-y divide-surface-container-low">
+          <!-- Paket Baru Kreator -->
+          <div class="p-space-md flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-xl bg-surface-container text-on-surface flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[20px]">palette</span>
+              </div>
+              <div class="flex flex-col min-w-0">
+                <span class="text-sm font-semibold text-on-surface truncate">Paket Baru Kreator</span>
+                <span class="font-body-sm text-body-sm text-on-surface-variant truncate">Rilis terbaru dari kreator favorit</span>
+              </div>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input checked class="sr-only peer notif-toggle" type="checkbox" onchange="showNotifToast(this.checked ? &#39;Notifikasi paket kreator aktif&#39; : &#39;Notifikasi paket kreator dimatikan&#39;)">
+              <div class="w-11 h-6 bg-surface-container-high rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[&#39;&#39;] after:absolute after:top-[2px] after:left-[2px] after:bg-surface-container-lowest after:rounded-full after:h-5 after:w-5 after:transition-all after:shadow-sm peer-checked:bg-primary"></div>
+            </label>
+          </div>
+
+          <!-- Pilihan Developer -->
+          <div class="p-space-md flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-xl bg-surface-container text-on-surface flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[20px]">verified</span>
+              </div>
+              <div class="flex flex-col min-w-0">
+                <span class="text-sm font-semibold text-on-surface truncate">Pilihan Developer</span>
+                <span class="font-body-sm text-body-sm text-on-surface-variant truncate">Kurasi paket unggulan tim Polos</span>
+              </div>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input checked class="sr-only peer notif-toggle" type="checkbox" onchange="showNotifToast(this.checked ? &#39;Pilihan developer aktif&#39; : &#39;Pilihan developer dimatikan&#39;)">
+              <div class="w-11 h-6 bg-surface-container-high rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[&#39;&#39;] after:absolute after:top-[2px] after:left-[2px] after:bg-surface-container-lowest after:rounded-full after:h-5 after:w-5 after:transition-all after:shadow-sm peer-checked:bg-primary"></div>
+            </label>
+          </div>
+
+          <!-- Koleksi Mingguan -->
+          <div class="p-space-md flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-xl bg-surface-container text-on-surface flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[20px]">auto_awesome</span>
+              </div>
+              <div class="flex flex-col min-w-0">
+                <span class="text-sm font-semibold text-on-surface truncate">Paket Baru Mingguan</span>
+                <span class="font-body-sm text-body-sm text-on-surface-variant truncate">Rekomendasi stiker populer mingguan</span>
+              </div>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input checked class="sr-only peer notif-toggle" type="checkbox" onchange="showNotifToast(this.checked ? &#39;Paket mingguan aktif&#39; : &#39;Paket mingguan dimatikan&#39;)">
+              <div class="w-11 h-6 bg-surface-container-high rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[&#39;&#39;] after:absolute after:top-[2px] after:left-[2px] after:bg-surface-container-lowest after:rounded-full after:h-5 after:w-5 after:transition-all after:shadow-sm peer-checked:bg-primary"></div>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Aplikasi & Sistem -->
+      <section class="flex flex-col gap-space-sm">
+        <h2 class="font-headline-sm text-headline-sm text-on-surface">Aplikasi &amp; Sistem</h2>
+
+        <div class="bg-surface-container-lowest rounded-2xl shadow-sm border border-outline-variant/20 overflow-hidden divide-y divide-surface-container-low">
+          <!-- Pembaruan Versi APK -->
+          <div class="p-space-md flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-xl bg-surface-container text-on-surface flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[20px]">system_update</span>
+              </div>
+              <div class="flex flex-col min-w-0">
+                <span class="text-sm font-semibold text-on-surface truncate">Pembaruan Versi APK</span>
+                <span class="font-body-sm text-body-sm text-on-surface-variant truncate">Info rilis versi baru &amp; perbaikan bug</span>
+              </div>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input checked class="sr-only peer notif-toggle" type="checkbox" onchange="showNotifToast(this.checked ? &#39;Info versi APK aktif&#39; : &#39;Info versi APK dimatikan&#39;)">
+              <div class="w-11 h-6 bg-surface-container-high rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[&#39;&#39;] after:absolute after:top-[2px] after:left-[2px] after:bg-surface-container-lowest after:rounded-full after:h-5 after:w-5 after:transition-all after:shadow-sm peer-checked:bg-primary"></div>
+            </label>
+          </div>
+
+          <!-- Status Backup & Ekspor -->
+          <div class="p-space-md flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-xl bg-surface-container text-on-surface flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[20px]">cloud_done</span>
+              </div>
+              <div class="flex flex-col min-w-0">
+                <span class="text-sm font-semibold text-on-surface truncate">Status Backup &amp; Ekspor</span>
+                <span class="font-body-sm text-body-sm text-on-surface-variant truncate">Kabar sinkron cloud &amp; ekspor WA</span>
+              </div>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input class="sr-only peer notif-toggle" type="checkbox" onchange="showNotifToast(this.checked ? &#39;Status backup &amp; ekspor aktif&#39; : &#39;Status backup &amp; ekspor dimatikan&#39;)">
+              <div class="w-11 h-6 bg-surface-container-high rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[&#39;&#39;] after:absolute after:top-[2px] after:left-[2px] after:bg-surface-container-lowest after:rounded-full after:h-5 after:w-5 after:transition-all after:shadow-sm peer-checked:bg-primary"></div>
+            </label>
+          </div>
+
+          <!-- Acara & Info Komunitas -->
+          <div class="p-space-md flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-xl bg-surface-container text-on-surface flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[20px]">campaign</span>
+              </div>
+              <div class="flex flex-col min-w-0">
+                <span class="text-sm font-semibold text-on-surface truncate">Acara &amp; Komunitas</span>
+                <span class="font-body-sm text-body-sm text-on-surface-variant truncate">Tantangan stiker &amp; info pengembang</span>
+              </div>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input class="sr-only peer notif-toggle" type="checkbox" onchange="showNotifToast(this.checked ? &#39;Info acara komunitas aktif&#39; : &#39;Info acara komunitas dimatikan&#39;)">
+              <div class="w-11 h-6 bg-surface-container-high rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[&#39;&#39;] after:absolute after:top-[2px] after:left-[2px] after:bg-surface-container-lowest after:rounded-full after:h-5 after:w-5 after:transition-all after:shadow-sm peer-checked:bg-primary"></div>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Preferensi Waktu -->
+      <section class="flex flex-col gap-space-sm">
+        <h2 class="font-headline-sm text-headline-sm text-on-surface">Preferensi Waktu</h2>
+
+        <div class="bg-surface-container-lowest rounded-2xl shadow-sm border border-outline-variant/20 overflow-hidden">
+          <div class="p-space-md flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-xl bg-surface-container text-on-surface flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[20px]">bedtime</span>
+              </div>
+              <div class="flex flex-col min-w-0">
+                <span class="text-sm font-semibold text-on-surface truncate">Mode Hening Malam</span>
+                <span class="font-body-sm text-body-sm text-on-surface-variant truncate">Jangan ganggu pukul 22.00 – 07.00</span>
+              </div>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input class="sr-only peer" type="checkbox" onchange="showNotifToast(this.checked ? &#39;Mode hening malam aktif&#39; : &#39;Mode hening malam dimatikan&#39;)">
+              <div class="w-11 h-6 bg-surface-container-high rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[&#39;&#39;] after:absolute after:top-[2px] after:left-[2px] after:bg-surface-container-lowest after:rounded-full after:h-5 after:w-5 after:transition-all after:shadow-sm peer-checked:bg-primary"></div>
+            </label>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Bottom Action Bar -->
+  <div class="fixed bottom-0 left-0 w-full px-margin pb-6 pt-3 bg-surface/90 backdrop-blur-md z-40">
+    
+  </div>
+</main>
+
+<script>
+  let toastTimer = null;
+  function showNotifToast(msg) {
+    const toast = document.getElementById('notifToast');
+    const text = document.getElementById('notifToastText');
+    if (!toast || !text) return;
+    text.textContent = msg;
+    toast.classList.remove('opacity-0', '-translate-y-2');
+    toast.classList.add('opacity-100', 'translate-y-0');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toast.classList.remove('opacity-100', 'translate-y-0');
+      toast.classList.add('opacity-0', '-translate-y-2');
+    }, 2200);
+  }
+
+  function saveNotifSettings() {
+    showNotifToast('Pengaturan notifikasi disimpan');
+    setTimeout(() => {
+      window.location.href = '../d5c00a0d233848ae949990fda09a3ff6/index.html';
+    }, 850);
+  }
+</script>
+
+</body></html>

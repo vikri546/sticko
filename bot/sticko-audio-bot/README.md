@@ -11,14 +11,15 @@ Seluruh interaksi chat dengan bot selalu diawali prefix **`!`**. Pesan biasa tan
 ### Stiker & Media Studio
 | Perintah | Alias | Cara Pakai & Fungsi |
 | :--- | :--- | :--- |
-| `!sa [Paket\|Author]` | `!stikeraudio`, `!audio` | Kirim/balas video bersuara (≤ 10 dtk) → **Stiker Audio bersuara** |
-| `!s [Paket\|Author]` | `!stiker`, `!sticker` | Kirim/balas foto, GIF, atau video (≤ 10 dtk) → **Stiker WA statis/animasi** |
+| `!sa [Paket\|Author]` | `!stikeraudio`, `!audio` | Kirim/balas video bersuara (≤ 15 dtk) → **Stiker Audio bersuara** |
+| `!s [Paket\|Author]` | `!stiker`, `!sticker` | Kirim/balas foto, GIF, atau video (≤ 15 dtk) → **Stiker WA statis/animasi** |
 | `!wm Paket\|Author` | `!take`, `!steal` | Balas stiker → **Ubah watermark nama paket & author EXIF** |
 | `!toimg` | `!toimage` | Balas stiker → **Konversi balik ke gambar PNG** |
 | `!tovid` / `!togif` | `!tovideo`, `!tomp4` | Balas stiker → **Konversi ke video MP4** (`!togif` sebagai GIF loop) |
 | `!tomp3` | `!toaudio` | Kirim/balas video atau voice note → **Ekstrak audio MP3** |
 | `!tovn` | `!toptt` | Kirim/balas video atau audio → **Ubah menjadi Voice Note (PTT)** dengan gelombang suara |
 | `!smeme Atas\|Bawah` | `!stickermeme` | Kirim/balas foto atau stiker → **Buat stiker meme** dengan teks atas & bawah |
+| `!brat Teks` | `!stikerbrat`, `!sbrat` | Kirim/balas teks → **Buat stiker teks gaya brat** (opsi `-hitam`, `-hijau`) |
 
 ### Info & Sistem
 | Perintah | Alias | Fungsi |
@@ -38,7 +39,7 @@ bot/sticko-audio-bot/
 │   └── sticko-banner.webp   # Banner header Sticko 4K 16:9 (3840x2160) untuk pesan !menu & !sticko
 ├── commands/
 │   ├── index.js             # Router prefix `!`, menu dinamis `!menu`, cooldown & antrean media
-│   └── media-studio.js      # Modul Stiker & Media Studio (!sa, !s, !wm, !toimg, !tovid, !tomp3, !tovn, !smeme)
+│   └── media-studio.js      # Modul Stiker & Media Studio (!sa, !s, !wm, !toimg, !tovid, !tomp3, !tovn, !smeme, !brat)
 ├── lib/
 │   ├── webp-exif.js         # Parser RIFF WebP & injektor EXIF WhatsApp murni Node.js (0 dependensi)
 │   ├── media.js             # Konverter lokal FFmpeg (WebP, Opus, MP3, MP4, PNG, Meme, Waveform)

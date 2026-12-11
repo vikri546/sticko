@@ -1,17 +1,10 @@
 import 'dart:async';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:sticker_flutter/ui/theme/sticko_theme.dart';
 
-/// Interactive notification icon button that toggles between collapsed (icon only)
-/// and expanded (full information message) states.
-///
-/// As requested:
-/// - Check icon (✓) replaces green color (success execution).
-/// - Silang / cross icon (✕) replaces red color (error/failure execution).
-/// - Initially hidden/collapsed showing only the icon button.
-/// - When clicked, smoothly shows the notification message.
-/// - Clicking again hides/collapses the message back to the icon button.
+/// Interactive notification icon button styled to match Stitch inverse pill toasts.
+/// Preserves collapsed (icon-only) -> expanded (message) tap behavior.
 class NotificationIconButton extends StatefulWidget {
   final String message;
   final bool isSuccess;
@@ -40,15 +33,13 @@ class _NotificationIconButtonState extends State<NotificationIconButton> {
   }
 
   void _toggle() {
-    setState(() {
-      _isExpanded = !_isExpanded;
-    });
+    setState(() => _isExpanded = !_isExpanded);
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accentColor = widget.isSuccess ? const Color(0xFF25D366) : Colors.redAccent;
+    final c = StickoColors.of(context);
+    final accentColor = widget.isSuccess ? c.secondaryFixed : c.error;
     final iconData = widget.isSuccess ? Icons.check_rounded : Icons.close_rounded;
 
     return Semantics(
@@ -59,93 +50,71 @@ class _NotificationIconButtonState extends State<NotificationIconButton> {
               ? 'Notifikasi berhasil. Ketuk untuk melihat pesan.'
               : 'Notifikasi gagal. Ketuk untuk melihat pesan.'),
       child: Tooltip(
-        message: _isExpanded ? 'Ketuk untuk sembunyikan' : 'Ketuk untuk lihat informasi',
+        message:
+            _isExpanded ? 'Ketuk untuk sembunyikan' : 'Ketuk untuk lihat informasi',
         child: Material(
           color: Colors.transparent,
           child: InkWell(
             onTap: _toggle,
-            borderRadius: BorderRadius.circular(24),
-            splashColor: accentColor.withAlpha(30),
-            highlightColor: accentColor.withAlpha(15),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(24),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 280),
-                  curve: Curves.easeOutCubic,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: _isExpanded ? 14 : 9,
-                    vertical: 9,
+            borderRadius: BorderRadius.circular(999),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              padding: EdgeInsets.symmetric(
+                horizontal: _isExpanded ? 14 : 9,
+                vertical: 8,
+              ),
+              constraints: BoxConstraints(
+                minHeight: 42,
+                maxWidth: MediaQuery.of(context).size.width * 0.88,
+              ),
+              decoration: BoxDecoration(
+                color: c.inverseSurface,
+                borderRadius: BorderRadius.circular(999),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withAlpha(45),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
                   ),
-                  constraints: BoxConstraints(
-                    minHeight: 44,
-                    maxWidth: MediaQuery.of(context).size.width * 0.88,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? const Color(0xFF131E24).withAlpha(235)
-                        : Colors.white.withAlpha(240),
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(
-                      color: accentColor.withAlpha(isDark ? 110 : 160),
-                      width: 1.5,
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: accentColor.withAlpha(40),
                     ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: accentColor.withAlpha(isDark ? 45 : 30),
-                        blurRadius: 16,
-                        offset: const Offset(0, 4),
-                      ),
-                      BoxShadow(
-                        color: Colors.black.withAlpha(isDark ? 90 : 35),
-                        blurRadius: 18,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
+                    child: Icon(
+                      iconData,
+                      color: accentColor,
+                      size: 16,
+                    ),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      // The Check / Silang Icon Button
-                      Container(
-                        width: 26,
-                        height: 26,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: accentColor.withAlpha(isDark ? 40 : 25),
-                        ),
-                        child: Icon(
-                          iconData,
-                          color: accentColor,
-                          size: 17,
+                  if (_isExpanded) ...[
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Text(
+                        widget.message,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: c.inverseOnSurface,
                         ),
                       ),
-
-                      // When expanded, show the information text
-                      if (_isExpanded) ...[
-                        const SizedBox(width: 10),
-                        Flexible(
-                          child: Text(
-                            widget.message,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: isDark ? Colors.white : Colors.black87,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Icon(
-                          Icons.unfold_less_rounded,
-                          size: 16,
-                          color: isDark ? Colors.white38 : Colors.black38,
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+                    ),
+                    const SizedBox(width: 8),
+                    Icon(
+                      Icons.unfold_less_rounded,
+                      size: 16,
+                      color: c.inverseOnSurface.withAlpha(160),
+                    ),
+                  ],
+                ],
               ),
             ),
           ),
@@ -155,25 +124,22 @@ class _NotificationIconButtonState extends State<NotificationIconButton> {
   }
 }
 
-/// Global controller to display the interactive show/hide icon button notification
-/// floating at the top of the current screen or modal overlay.
+/// Global controller to display Stitch pill notifications floating at top of viewport.
 class AppNotification {
   static OverlayEntry? _activeEntry;
   static Timer? _activeTimer;
 
-  /// Shows the interactive notification icon button.
-  ///
-  /// - [isSuccess]: true shows check icon (replacing green), false shows silang icon (replacing red).
-  /// - Starts in "hide" (collapsed) state. Tap to show message, tap again to hide.
   static void show(
     BuildContext context, {
     required String message,
     required bool isSuccess,
-    Duration autoDismissDuration = const Duration(seconds: 5),
+    Duration autoDismissDuration = const Duration(seconds: 4),
+    bool startExpanded = true,
   }) {
     dismiss();
 
-    final overlay = Overlay.maybeOf(context, rootOverlay: true) ?? Overlay.maybeOf(context);
+    final overlay =
+        Overlay.maybeOf(context, rootOverlay: true) ?? Overlay.maybeOf(context);
     if (overlay == null) return;
 
     late final OverlayEntry entry;
@@ -181,6 +147,7 @@ class AppNotification {
       builder: (ctx) => _FloatingNotificationHost(
         message: message,
         isSuccess: isSuccess,
+        startExpanded: startExpanded,
         onDismiss: () {
           if (_activeEntry == entry) {
             dismiss();
@@ -199,7 +166,6 @@ class AppNotification {
     });
   }
 
-  /// Immediately dismisses any active notification.
   static void dismiss() {
     _activeTimer?.cancel();
     _activeTimer = null;
@@ -211,16 +177,19 @@ class AppNotification {
 class _FloatingNotificationHost extends StatefulWidget {
   final String message;
   final bool isSuccess;
+  final bool startExpanded;
   final VoidCallback onDismiss;
 
   const _FloatingNotificationHost({
     required this.message,
     required this.isSuccess,
+    required this.startExpanded,
     required this.onDismiss,
   });
 
   @override
-  State<_FloatingNotificationHost> createState() => _FloatingNotificationHostState();
+  State<_FloatingNotificationHost> createState() =>
+      _FloatingNotificationHostState();
 }
 
 class _FloatingNotificationHostState extends State<_FloatingNotificationHost>
@@ -234,28 +203,22 @@ class _FloatingNotificationHostState extends State<_FloatingNotificationHost>
     super.initState();
     _animController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 300),
+      duration: const Duration(milliseconds: 260),
     );
     _slideAnimation = Tween<Offset>(
-      begin: const Offset(0, -0.6),
+      begin: const Offset(0, -0.5),
       end: Offset.zero,
-    ).animate(CurvedAnimation(
-      parent: _animController,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    ));
+    ).animate(
+      CurvedAnimation(
+        parent: _animController,
+        curve: Curves.easeOutCubic,
+      ),
+    );
     _fadeAnimation = CurvedAnimation(
       parent: _animController,
       curve: Curves.easeOut,
     );
     _animController.forward();
-  }
-
-  Future<void> _animateAndDismiss() async {
-    if (mounted) {
-      await _animController.reverse();
-      widget.onDismiss();
-    }
   }
 
   @override
@@ -267,7 +230,6 @@ class _FloatingNotificationHostState extends State<_FloatingNotificationHost>
   @override
   Widget build(BuildContext context) {
     final topPadding = MediaQuery.of(context).padding.top;
-
     return Positioned(
       top: topPadding + 14,
       left: 20,
@@ -285,7 +247,8 @@ class _FloatingNotificationHostState extends State<_FloatingNotificationHost>
               child: NotificationIconButton(
                 message: widget.message,
                 isSuccess: widget.isSuccess,
-                onClose: _animateAndDismiss,
+                initialExpanded: widget.startExpanded,
+                onClose: widget.onDismiss,
               ),
             ),
           ),

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:sticker_flutter/services/app_update_notification_service.dart';
 import 'package:sticker_flutter/services/google_analytics_service.dart';
 import 'package:sticker_flutter/services/sticker_pack_manager.dart';
 import 'package:sticker_flutter/services/whatsapp_stickers_service.dart';
@@ -15,6 +16,8 @@ class BackupMetadata {
   final DateTime createdAt;
   final int packCount;
   final int stickerCount;
+  final String? publicDownloadPath;
+  final bool isAutoBackup;
 
   const BackupMetadata({
     required this.filePath,
@@ -23,6 +26,8 @@ class BackupMetadata {
     required this.createdAt,
     required this.packCount,
     required this.stickerCount,
+    this.publicDownloadPath,
+    this.isAutoBackup = false,
   });
 
   String get formattedFileSize {
@@ -100,6 +105,15 @@ class BackupRestoreService {
   /// Directory name for storing local backups.
   static const String backupSubDir = 'sticko_backups';
 
+  /// Filename prefix distinguishing automatic snapshots from manual exports.
+  static const String autoBackupPrefix = 'sticko_auto_backup_';
+
+  /// Returns `true` when [fileNameOrPath] belongs to an automatic backup snapshot.
+  static bool isAutoBackupFile(String fileNameOrPath) {
+    final name = fileNameOrPath.split('/').last;
+    return name.startsWith(autoBackupPrefix);
+  }
+
   String? _customDir;
 
   /// Reset service state and configure custom directory for testing.
@@ -128,11 +142,15 @@ class BackupRestoreService {
   }
 
   /// Export all (or specified) sticker packs into a portable ZIP backup archive.
+  /// When [isAutoBackup] is true, saves with [autoBackupPrefix] and any
+  /// [keepMaxRevisions] pruning only affects automatic backup archives (never manual exports).
   Future<BackupMetadata> exportBackupZip({
     String? customBackupDir,
     String? customStickersDir,
     List<String>? selectedPackIdentifiers,
     List<StickerPack>? packsToExport,
+    int? keepMaxRevisions,
+    bool isAutoBackup = false,
   }) async {
     // 1. Resolve packs
     final manager = StickerPackManager();
@@ -255,25 +273,59 @@ class BackupRestoreService {
     // 5. Save ZIP to backups directory
     final backupsDir = await getBackupsDirectoryPath(customDir: customBackupDir);
     final timestamp = now.millisecondsSinceEpoch;
-    final fileName = 'sticko_backup_$timestamp.zip';
+    final fileName = isAutoBackup
+        ? '$autoBackupPrefix$timestamp.zip'
+        : 'sticko_backup_$timestamp.zip';
     final targetFilePath = '$backupsDir/$fileName';
 
     final backupFile = File(targetFilePath);
     backupFile.writeAsBytesSync(zipData, flush: true);
+
+    // Also mirror to public Android Download/Sticko_Backups/ via MediaStore so the
+    // archive is directly accessible in the phone's File Manager without root.
+    String? publicDownloadPath;
+    if (customBackupDir == null && _customDir == null) {
+      publicDownloadPath = await WhatsAppStickersService.saveBackupToDownloads(
+        sourcePath: targetFilePath,
+        fileName: fileName,
+      );
+    }
+
+    if (keepMaxRevisions != null && keepMaxRevisions > 0) {
+      await pruneLocalBackups(
+        keepCount: keepMaxRevisions,
+        customBackupDir: customBackupDir,
+        autoBackupOnly: isAutoBackup,
+      );
+    }
 
     GoogleAnalyticsService().logBackupCreated(
       packCount: targetPacks.length,
       stickerCount: totalStickers,
     );
 
-    return BackupMetadata(
+    final metadata = BackupMetadata(
       filePath: targetFilePath,
       fileName: fileName,
       fileSizeBytes: zipData.length,
       createdAt: now,
       packCount: targetPacks.length,
       stickerCount: totalStickers,
+      publicDownloadPath: publicDownloadPath,
+      isAutoBackup: isAutoBackup,
     );
+
+    // Status-bar notification when "Status Backup & Ekspor" is enabled (respects quiet hours)
+    await AppUpdateNotificationService().showBackupExportNotification(
+      title: isAutoBackup
+          ? 'Cadangan Otomatis Selesai'
+          : 'Arsip Cadangan Tersimpan',
+      message: isAutoBackup
+          ? '${targetPacks.length} paket ($totalStickers stiker • ${metadata.formattedFileSize}) diperbarui ke arsip otomatis.'
+          : '${targetPacks.length} paket ($totalStickers stiker • ${metadata.formattedFileSize}) berhasil diekspor ke ZIP lokal.',
+    );
+
+    return metadata;
   }
 
   /// List all local backup archives stored in the backups directory.
@@ -292,16 +344,18 @@ class BackupRestoreService {
           final stat = entity.statSync();
           final inspection = await inspectBackupZip(entity.path);
 
+          final fileName = entity.uri.pathSegments.isNotEmpty
+              ? entity.uri.pathSegments.last
+              : 'backup.zip';
           results.add(
             BackupMetadata(
               filePath: entity.path,
-              fileName: entity.uri.pathSegments.isNotEmpty
-                  ? entity.uri.pathSegments.last
-                  : 'backup.zip',
+              fileName: fileName,
               fileSizeBytes: stat.size,
               createdAt: inspection.createdAt ?? stat.modified,
               packCount: inspection.packs.length,
               stickerCount: inspection.totalStickers,
+              isAutoBackup: isAutoBackupFile(fileName),
             ),
           );
         } catch (e) {
@@ -313,6 +367,41 @@ class BackupRestoreService {
     // Sort newest first
     results.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return results;
+  }
+
+  /// Keep only the newest [keepCount] local backup ZIP files and delete older revisions.
+  /// When [autoBackupOnly] is true, only automatic backup files ([autoBackupPrefix]) are pruned.
+  /// When [manualOnly] is true, only manual/non-auto backup files are pruned.
+  Future<void> pruneLocalBackups({
+    int keepCount = 5,
+    String? customBackupDir,
+    bool autoBackupOnly = false,
+    bool manualOnly = false,
+  }) async {
+    try {
+      final backupsDir =
+          await getBackupsDirectoryPath(customDir: customBackupDir);
+      final dir = Directory(backupsDir);
+      if (!dir.existsSync()) return;
+      final files = dir
+          .listSync()
+          .whereType<File>()
+          .where(
+            (f) =>
+                (f.path.endsWith('.zip') || f.path.endsWith('.sticko')) &&
+                (!autoBackupOnly || isAutoBackupFile(f.path)) &&
+                (!manualOnly || !isAutoBackupFile(f.path)),
+          )
+          .toList()
+        ..sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
+      for (int i = keepCount; i < files.length; i++) {
+        try {
+          files[i].deleteSync();
+        } catch (_) {}
+      }
+    } catch (e) {
+      debugPrint('Error pruning backup revisions: $e');
+    }
   }
 
   /// Delete a backup file.
@@ -541,6 +630,12 @@ class BackupRestoreService {
 
       GoogleAnalyticsService().logBackupRestored(
         packCount: restoredPacksCount,
+      );
+
+      await AppUpdateNotificationService().showBackupExportNotification(
+        title: 'Pemulihan Arsip Berhasil',
+        message:
+            '$restoredPacksCount paket ($restoredStickersCount stiker) berhasil dipulihkan ke koleksi.',
       );
 
       return RestoreResult(

@@ -49,21 +49,28 @@ void main() {
     }
   });
 
-  testWidgets('HomeScreen renders empty state and FAB', (WidgetTester tester) async {
+  testWidgets('HomeScreen renders Beranda, search bar, categories, and 4-tab nav', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(430, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+
     await tester.pumpWidget(const MaterialApp(home: HomeScreen()));
     await tester.pump();
 
-    expect(find.text('Sticko'), findsOneWidget);
-    expect(find.text('Belum Ada Paket Stiker'), findsOneWidget);
-    expect(find.byKey(const Key('add_pack_fab')), findsOneWidget);
-    expect(find.byIcon(Icons.add_rounded), findsWidgets);
+    expect(find.text('Cari stiker, ekspresi, #tagar...'), findsOneWidget);
+    expect(find.text('Jelajahi Kategori'), findsOneWidget);
+    expect(find.text('Belum ada paket stiker tersedia.'), findsOneWidget);
+    expect(find.text('Beranda'), findsOneWidget);
+    expect(find.text('Koleksi'), findsOneWidget);
+    expect(find.text('Buat'), findsOneWidget);
+    expect(find.text('Profil'), findsOneWidget);
   });
 
   testWidgets('CreatePackDialog validates input and creates pack', (WidgetTester tester) async {
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: CreatePackDialog())));
     await tester.pump();
 
-    expect(find.text('Buat Paket Stiker'), findsOneWidget);
+    expect(find.text('Buat Paket Baru'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, 'Stiker Test');
     await tester.pump();
 
@@ -82,15 +89,13 @@ void main() {
 
     // Verify header and disabled button
     expect(find.text('Paket Kucing'), findsOneWidget);
-    expect(find.text('Oleh Budi'), findsOneWidget);
-    expect(find.textContaining('minimal 3 stiker'), findsOneWidget);
+    expect(find.text('oleh Budi'), findsOneWidget);
+    expect(find.text('0 / 30 Stiker'), findsOneWidget);
+    expect(find.text('Kurang 3 stiker lagi'), findsOneWidget);
 
-    final buttonFinder = find.widgetWithText(
-      ElevatedButton,
-      'Butuh 3 Stiker Lagi untuk Simpan ke WA',
-    );
+    final buttonFinder = find.byKey(const Key('add_to_whatsapp_button'));
     expect(buttonFinder, findsOneWidget);
-    final button = tester.widget<ElevatedButton>(buttonFinder);
+    final button = tester.widget<FilledButton>(buttonFinder);
     expect(button.onPressed, isNull); // Disabled!
   });
 
@@ -142,21 +147,19 @@ void main() {
     );
     await tester.pump();
 
-    // Green button "Tambahkan ke WhatsApp" is enabled
-    final addBtnFinder = find.widgetWithText(
-      ElevatedButton,
-      'Tambahkan ke WhatsApp',
-    );
+    // Button "Pasang ke WhatsApp" is enabled
+    final addBtnFinder = find.byKey(const Key('add_to_whatsapp_button'));
     expect(addBtnFinder, findsOneWidget);
+    expect(find.text('Pasang ke WhatsApp'), findsOneWidget);
 
-    // 2. User taps green button while still offline -> rejected with red failure AppNotification
+    // 2. User taps button while still offline -> rejected with red failure AppNotification
     await tester.tap(addBtnFinder);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(StickerPackManager().isPackInstalled(pack.identifier), isFalse);
 
-    // Verify red failure notification icon button (isSuccess: false, Icons.close_rounded) is shown
+    // Verify failure notification pill (isSuccess: false, Icons.close_rounded) is shown
     final notifFinder = find.byType(NotificationIconButton);
     expect(notifFinder, findsOneWidget);
     final notifWidget = tester.widget<NotificationIconButton>(notifFinder);
@@ -186,11 +189,9 @@ void main() {
     await tester.tap(find.text('Oke, Mengerti'));
     await tester.pumpAndSettle();
 
-    // Button now shows "Perbarui Stiker di WhatsApp"
-    final updateBtnFinder = find.widgetWithText(
-      ElevatedButton,
-      'Perbarui Stiker di WhatsApp',
-    );
+    // Button now shows "Perbarui di WhatsApp"
+    expect(find.text('Perbarui di WhatsApp'), findsOneWidget);
+    final updateBtnFinder = find.byKey(const Key('add_to_whatsapp_button'));
     expect(updateBtnFinder, findsOneWidget);
 
     // 4. User goes offline again and tries to update stickers in WhatsApp -> rejected with red failure notification

@@ -6,8 +6,8 @@ const VP8X_FLAG_ALPHA = 0x10;
 const VP8X_FLAG_EXIF = 0x08;
 const VP8X_FLAG_ANIM = 0x02;
 
-export const DEFAULT_PACK_NAME = 'Sticko Studio';
-export const DEFAULT_AUTHOR_NAME = 'Sticko Bot';
+export const DEFAULT_PACK_NAME = 'pkri';
+export const DEFAULT_AUTHOR_NAME = 'Sticko';
 
 function assertWebpBuffer(buf) {
   if (

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractMessageContent } from '@whiskeysockets/baileys';
-import { loadBannerImageForWhatsApp } from '../lib/media.js';
+import { loadBannerImageForWhatsApp, MAX_STICKER_DURATION_SECONDS } from '../lib/media.js';
 import { mediaStudioCommands } from './media-studio.js';
 import { channelStudioCommands } from './channel-studio.js';
 
@@ -153,11 +153,11 @@ export function buildOffHoursStickoAppReply(schedule = DEFAULT_OPERATING_SCHEDUL
     '',
     'Meskipun di luar jam aktif chatbot WA, Anda tetap dapat membuat dan mengirim *Stiker Audio* selama server bot menyala melalui aplikasi *Sticko*:',
     '1. Buka aplikasi *Sticko* lalu pilih atau buat paket *Video Audio*.',
-    '2. Tambahkan video bersuara (maksimal 10 detik) dan sesuaikan tampilannya.',
+    `2. Tambahkan video bersuara (maksimal ${MAX_STICKER_DURATION_SECONDS} detik) dan sesuaikan tampilannya.`,
     '3. Ketuk *Kirim Stiker Bersuara via Bot WA*, masukkan nomor WhatsApp Anda, lalu kirim.',
     '',
     `Unduh aplikasi Sticko: ${STICKO_APP_URL}`,
-    '> Catatan: Fitur perintah chat lainnya (`!s`, `!wm`, `!toimg`, `!tovid`, `!tomp3`, `!tovn`, `!smeme`) hanya dapat digunakan pada jam aktif chatbot.',
+    '> Catatan: Fitur perintah chat lainnya (`!s`, `!wm`, `!toimg`, `!tovid`, `!tomp3`, `!tovn`, `!smeme`, `!brat`) hanya dapat digunakan pada jam aktif chatbot.',
   ].join('\n');
 }
 

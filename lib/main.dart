@@ -1,13 +1,18 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:sticker_flutter/config/social_links.dart';
+import 'package:sticker_flutter/services/app_preferences_service.dart';
 import 'package:sticker_flutter/services/app_update_notification_service.dart';
+import 'package:sticker_flutter/services/creator_profile_service.dart';
 import 'package:sticker_flutter/services/google_analytics_service.dart';
 import 'package:sticker_flutter/ui/screens/home_screen.dart';
+import 'package:sticker_flutter/ui/theme/sticko_theme.dart';
+import 'package:sticker_flutter/ui/widgets/sticko_motion_splash.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SocialLinks.load();
+  await AppPreferencesService().load();
+  await CreatorProfileService().loadProfile();
   await GoogleAnalyticsService().initialize();
   GoogleAnalyticsService().logAppOpen();
 
@@ -17,54 +22,53 @@ void main() async {
   runApp(const StickerApp());
 }
 
-class StickerApp extends StatelessWidget {
-  const StickerApp({super.key});
+class StickerApp extends StatefulWidget {
+  final bool showSplash;
+
+  const StickerApp({
+    super.key,
+    this.showSplash = true,
+  });
+
+  @override
+  State<StickerApp> createState() => _StickerAppState();
+}
+
+class _StickerAppState extends State<StickerApp> {
+  late bool _showingSplash = widget.showSplash;
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Sticko',
-      debugShowCheckedModeBanner: false,
-      navigatorObservers: [
-        AnalyticsRouteObserver(),
-      ],
-      themeMode: ThemeMode.dark,
-      theme: ThemeData(
-        useMaterial3: true,
-        splashFactory: InkRipple.splashFactory,
-        textTheme: GoogleFonts.plusJakartaSansTextTheme(ThemeData.light().textTheme),
-        colorSchemeSeed: const Color(0xFF128C7E),
-        scaffoldBackgroundColor: const Color(0xFFF9FBFB),
-        appBarTheme: const AppBarTheme(
-          centerTitle: false,
-          elevation: 0,
-          backgroundColor: Color(0xFFF9FBFB),
-          surfaceTintColor: Colors.transparent,
-        ),
-        cardTheme: const CardThemeData(
-          color: Colors.white,
-          elevation: 0,
-        ),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.dark,
-        splashFactory: InkRipple.splashFactory,
-        textTheme: GoogleFonts.plusJakartaSansTextTheme(ThemeData.dark().textTheme),
-        colorSchemeSeed: const Color(0xFF25D366),
-        scaffoldBackgroundColor: const Color(0xFF111B21),
-        appBarTheme: const AppBarTheme(
-          centerTitle: false,
-          elevation: 0,
-          backgroundColor: Color(0xFF111B21),
-          surfaceTintColor: Colors.transparent,
-        ),
-        cardTheme: const CardThemeData(
-          color: Color(0xFF202C33),
-          elevation: 0,
-        ),
-      ),
-      home: const HomeScreen(),
+    final prefs = AppPreferencesService();
+
+    return ListenableBuilder(
+      listenable: prefs,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'Sticko',
+          debugShowCheckedModeBanner: false,
+          navigatorObservers: [
+            AnalyticsRouteObserver(),
+          ],
+          themeMode: prefs.themeMode,
+          theme: StickoTheme.light(),
+          darkTheme: StickoTheme.dark(),
+          home: Stack(
+            fit: StackFit.expand,
+            children: [
+              const HomeScreen(),
+              if (_showingSplash)
+                StickoMotionSplash(
+                  onComplete: () {
+                    if (mounted) {
+                      setState(() => _showingSplash = false);
+                    }
+                  },
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

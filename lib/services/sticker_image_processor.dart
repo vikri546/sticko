@@ -106,6 +106,8 @@ class StickerImageProcessor {
   static const int stickerDimension = 512;
   static const int maxFileSizeBytes = 100 * 1024; // 100 KB limit for static stickers (102,400 bytes)
   static const int maxAnimatedFileSizeBytes = 500 * 1024; // 500 KB limit for animated stickers
+  static const int maxAnimatedDurationSeconds = 15;
+  static const int maxAnimatedDurationMs = maxAnimatedDurationSeconds * 1000;
   static const int targetInnerBox = 480; // 512 - (16px margin * 2)
 
   static const int trayDimension = 96;
@@ -254,12 +256,12 @@ class StickerImageProcessor {
     }
   }
 
-  /// Process a video file (`<= 10s` with audio) into a compliant 512x512 animated WebP
+  /// Process a video file (`<= 15s` with audio) into a compliant 512x512 animated WebP
   /// (`<= 500 KB`) paired with its extracted native audio track.
   static Future<ProcessedVideoAudioStickerResult> processVideoToStickerWithAudio({
     required String videoPath,
     required String tempOutputDirPath,
-    int maxDurationMs = 10000,
+    int maxDurationMs = maxAnimatedDurationMs,
     int maxBytes = maxAnimatedFileSizeBytes,
     void Function(double progress, String? stage)? onProgress,
   }) async {
@@ -279,8 +281,9 @@ class StickerImageProcessor {
       }
       if (extracted.errorCode == 'DURATION_EXCEEDED') {
         final secs = (extracted.originalDurationMs / 1000).toStringAsFixed(1);
+        final maxSecs = (maxDurationMs / 1000).round();
         throw VideoDurationExceededException(
-          'Durasi video ($secs detik) melebihi batas maksimal 10 detik.',
+          'Durasi video ($secs detik) melebihi batas maksimal $maxSecs detik.',
           durationMs: extracted.originalDurationMs,
         );
       }
@@ -425,9 +428,9 @@ class StickerImageProcessor {
       int accumulatedMs = 0;
       int pendingSkippedMs = 0;
 
-      // High frame budget (120 frames = 30 FPS for 4s, 20 FPS for 6s, 12 FPS for 10s)
+      // High frame budget (180 frames = 30 FPS for 6s, 18 FPS for 10s, 12 FPS for 15s)
       // so normal Giphy/web GIFs keep 100% of their original frames and exact timing.
-      const int maxDecodedFrames = 120;
+      const int maxDecodedFrames = 180;
       double sampleStride = 1.0;
       double nextKeepIndex = 0.0;
 
@@ -482,7 +485,7 @@ class StickerImageProcessor {
           keptDurations.add(dur);
 
           // Safety guard only for extreme variable-delay GIFs exceeding memory ceiling
-          if (keptBytes.length >= 160 && i + 1 < totalFrames) {
+          if (keptBytes.length >= 220 && i + 1 < totalFrames) {
             final resampled = _resampleGenericUniformly(
               keptBytes,
               keptDurations,
@@ -566,6 +569,123 @@ class StickerImageProcessor {
         bytes[11] == 0x50;
   }
 
+  /// Reads total animation duration in milliseconds directly from WebP `ANMF`
+  /// chunk headers without decoding pixels (returns 0 for static/non-WebP).
+  static int readAnimatedWebpDurationMs(Uint8List bytes) {
+    if (!isWebpFormat(bytes)) return 0;
+    int offset = 12;
+    int totalMs = 0;
+    while (offset + 8 <= bytes.length) {
+      final chunkSize = bytes[offset + 4] |
+          (bytes[offset + 5] << 8) |
+          (bytes[offset + 6] << 16) |
+          (bytes[offset + 7] << 24);
+      final payloadStart = offset + 8;
+      if (chunkSize < 0 || payloadStart + chunkSize > bytes.length) break;
+
+      // 'ANMF' = 0x41, 0x4E, 0x4D, 0x46
+      if (bytes[offset] == 0x41 &&
+          bytes[offset + 1] == 0x4E &&
+          bytes[offset + 2] == 0x4D &&
+          bytes[offset + 3] == 0x46 &&
+          chunkSize >= 16) {
+        final dur = bytes[payloadStart + 12] |
+            (bytes[payloadStart + 13] << 8) |
+            (bytes[payloadStart + 14] << 16);
+        totalMs += dur > 0 ? dur : 16;
+      }
+
+      offset = payloadStart + chunkSize + (chunkSize & 1);
+    }
+    return totalMs;
+  }
+
+  /// Losslessly scales all `ANMF` frame durations in an animated WebP so the
+  /// total duration fits within [targetMaxDurationMs] (e.g. 9900 ms for
+  /// WhatsApp native pack importer) without re-encoding a single pixel.
+  static Uint8List scaleAnimatedWebpDuration(
+    Uint8List bytes, {
+    int targetMaxDurationMs = 9900,
+  }) {
+    if (!isWebpFormat(bytes) || targetMaxDurationMs < 500) return bytes;
+
+    final anmfDurationOffsets = <int>[];
+    final originalDurations = <int>[];
+    int totalMs = 0;
+    int offset = 12;
+
+    while (offset + 8 <= bytes.length) {
+      final chunkSize = bytes[offset + 4] |
+          (bytes[offset + 5] << 8) |
+          (bytes[offset + 6] << 16) |
+          (bytes[offset + 7] << 24);
+      final payloadStart = offset + 8;
+      if (chunkSize < 0 || payloadStart + chunkSize > bytes.length) break;
+
+      if (bytes[offset] == 0x41 &&
+          bytes[offset + 1] == 0x4E &&
+          bytes[offset + 2] == 0x4D &&
+          bytes[offset + 3] == 0x46 &&
+          chunkSize >= 16) {
+        final durOffset = payloadStart + 12;
+        final dur = bytes[durOffset] |
+            (bytes[durOffset + 1] << 8) |
+            (bytes[durOffset + 2] << 16);
+        final safeDur = dur > 0 ? dur : 16;
+        anmfDurationOffsets.add(durOffset);
+        originalDurations.add(safeDur);
+        totalMs += safeDur;
+      }
+
+      offset = payloadStart + chunkSize + (chunkSize & 1);
+    }
+
+    if (anmfDurationOffsets.isEmpty || totalMs <= targetMaxDurationMs) {
+      return bytes;
+    }
+
+    // Cumulative proportional scaling (Bresenham-style) so total duration hits
+    // targetMaxDurationMs accurately while keeping every frame >= 8ms (WA min).
+    final out = Uint8List.fromList(bytes);
+    final frameCount = originalDurations.length;
+    final minFrameMs = (targetMaxDurationMs / frameCount) >= 16 ? 16 : 8;
+    int srcCum = 0;
+    int dstCum = 0;
+    int newTotal = 0;
+    final scaled = List<int>.filled(frameCount, minFrameMs);
+
+    for (int i = 0; i < frameCount; i++) {
+      srcCum += originalDurations[i];
+      final targetCum = ((srcCum * targetMaxDurationMs) / totalMs).round();
+      final d = (targetCum - dstCum).clamp(minFrameMs, targetMaxDurationMs);
+      scaled[i] = d;
+      dstCum += d;
+      newTotal += d;
+    }
+
+    // Trim any rounding overflow from the longest frames to strictly stay <= targetMaxDurationMs.
+    int overflow = newTotal - targetMaxDurationMs;
+    if (overflow > 0) {
+      for (int i = frameCount - 1; i >= 0 && overflow > 0; i--) {
+        final reducible = scaled[i] - minFrameMs;
+        if (reducible > 0) {
+          final cut = reducible < overflow ? reducible : overflow;
+          scaled[i] -= cut;
+          overflow -= cut;
+        }
+      }
+    }
+
+    for (int i = 0; i < frameCount; i++) {
+      final pos = anmfDurationOffsets[i];
+      final d = scaled[i];
+      out[pos] = d & 0xFF;
+      out[pos + 1] = (d >> 8) & 0xFF;
+      out[pos + 2] = (d >> 16) & 0xFF;
+    }
+    return out;
+  }
+
   /// Check if byte array is an animated WebP (contains ANIM chunk)
   static bool isAnimatedWebp(Uint8List bytes) {
     if (bytes.length < 32) return false;
@@ -590,18 +710,28 @@ class StickerImageProcessor {
 
   /// Process raw image/animation bytes into compliant 512x512 WebP with transparent margins.
   /// Automatically detects animated GIF / WebP and preserves animation up to 10 seconds.
+  /// Supports optional [keepTransparency] (white background when false), [dieCutOutline]
+  /// (adds a 4px white die-cut contour around opaque pixels for static stickers), and
+  /// [centerCropSquare] (zoom & center-crop to full 1:1 512x512 with no added background/padding).
   /// Runs in background compute isolate to keep UI smooth and responsive.
   static Future<ProcessedStickerResult> processToStickerWebp(
     Uint8List sourceBytes, {
     int maxBytes = maxFileSizeBytes,
+    bool keepTransparency = true,
+    bool dieCutOutline = false,
+    bool centerCropSquare = false,
   }) async {
     if (isAnimatedMedia(sourceBytes)) {
       return await processAnimatedToStickerWebp(
         bytes: sourceBytes,
         maxBytes: maxBytes > maxFileSizeBytes ? maxBytes : maxAnimatedFileSizeBytes,
+        centerCropSquare: centerCropSquare,
       );
     }
-    if (isWebpFormat(sourceBytes) &&
+    if (!centerCropSquare &&
+        keepTransparency &&
+        !dieCutOutline &&
+        isWebpFormat(sourceBytes) &&
         !isAnimatedWebp(sourceBytes) &&
         sourceBytes.lengthInBytes <= maxBytes) {
       final decoded = img.decodeImage(sourceBytes);
@@ -619,6 +749,22 @@ class StickerImageProcessor {
     return await compute(_isolateProcessSticker, {
       'bytes': sourceBytes,
       'maxBytes': maxBytes,
+      'keepTransparency': keepTransparency,
+      'dieCutOutline': dieCutOutline,
+      'centerCropSquare': centerCropSquare,
+    });
+  }
+
+  /// Export a local high-resolution 1024x1024 lossless PNG copy (Ultra Cetak preset).
+  static Future<Uint8List> exportHighResPng1024(
+    Uint8List sourceBytes, {
+    bool keepTransparency = true,
+    bool dieCutOutline = false,
+  }) async {
+    return await compute(_isolateExportHighResPng, {
+      'bytes': sourceBytes,
+      'keepTransparency': keepTransparency,
+      'dieCutOutline': dieCutOutline,
     });
   }
 
@@ -670,12 +816,13 @@ class StickerImageProcessor {
   }
 
   /// Strictly validate and convert animated `.gif` bytes into compliant WhatsApp animated WebP
-  /// (512x512, <= 500 KB, <= 10s, infinite loop). Rejects non-GIF or single-frame files.
+  /// (512x512, <= 500 KB, <= 15s, infinite loop). Rejects non-GIF or single-frame files.
   /// Uses native Skia C++ GIF decoding first for full Giphy/web GIF spec compliance.
   static Future<ProcessedStickerResult> processGifToStickerWebp({
     required Uint8List gifBytes,
-    int maxDurationMs = 10000,
+    int maxDurationMs = maxAnimatedDurationMs,
     int maxBytes = maxAnimatedFileSizeBytes,
+    bool centerCropSquare = false,
     void Function(double progress, String? stage)? onProgress,
   }) async {
     if (!isAnimatedGif(gifBytes)) {
@@ -700,6 +847,8 @@ class StickerImageProcessor {
           'frameDurations': nativeDecoded.durations,
           'maxDurationMs': maxDurationMs,
           'maxBytes': maxBytes,
+          'centerCropSquare': centerCropSquare,
+          if (centerCropSquare) 'displayBox': stickerDimension,
         },
         onProgress: onProgress == null
             ? null
@@ -718,22 +867,25 @@ class StickerImageProcessor {
       bytes: gifBytes,
       maxDurationMs: maxDurationMs,
       maxBytes: maxBytes,
+      centerCropSquare: centerCropSquare,
       onProgress: onProgress,
     );
   }
 
   /// Process animated media (GIF bytes, internal animated WebP bytes, or test frames)
-  /// into compliant animated WebP (512x512, <= 500KB, <= 10s, infinite loop).
+  /// into compliant animated WebP (512x512, <= 500KB, <= 15s, infinite loop).
   static Future<ProcessedStickerResult> processAnimatedToStickerWebp({
     Uint8List? bytes,
     List<Uint8List>? frames,
     int? frameDurationMs,
     List<int>? frameDurations,
-    int maxDurationMs = 10000,
+    int maxDurationMs = maxAnimatedDurationMs,
     int maxBytes = maxAnimatedFileSizeBytes,
     int displayBox = targetInnerBox,
+    bool centerCropSquare = false,
     void Function(double progress, String? stage)? onProgress,
   }) async {
+    final effectiveDisplayBox = centerCropSquare ? stickerDimension : displayBox;
     if (bytes != null && isAnimatedGif(bytes)) {
       onProgress?.call(0.08, 'Membaca frame animasi .gif...');
       final nativeDecoded = await _decodeGifWithNativeCodec(
@@ -752,7 +904,8 @@ class StickerImageProcessor {
             'frameDurations': nativeDecoded.durations,
             'maxDurationMs': maxDurationMs,
             'maxBytes': maxBytes,
-            'displayBox': displayBox,
+            'displayBox': effectiveDisplayBox,
+            'centerCropSquare': centerCropSquare,
           },
           onProgress: onProgress == null
               ? null
@@ -770,9 +923,133 @@ class StickerImageProcessor {
         'frameDurations': frameDurations,
         'maxDurationMs': maxDurationMs,
         'maxBytes': maxBytes,
-        'displayBox': displayBox,
+        'displayBox': effectiveDisplayBox,
+        'centerCropSquare': centerCropSquare,
       },
       onProgress: onProgress,
+    );
+  }
+
+  /// Apply a white die-cut contour of [radiusPx] around opaque pixels on a 4-channel RGBA canvas.
+  static img.Image _applyDieCutOutline(img.Image canvas, {int radiusPx = 4}) {
+    final w = canvas.width;
+    final h = canvas.height;
+    final out = img.Image(width: w, height: h, numChannels: 4);
+    final mask = Uint8List(w * h);
+
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        if (canvas.getPixel(x, y).a > 24) {
+          mask[y * w + x] = 1;
+        }
+      }
+    }
+
+    // Circular offset kernel for clean rounded die-cut edge
+    final offsets = <(int, int)>[];
+    final r2 = radiusPx * radiusPx;
+    for (int dy = -radiusPx; dy <= radiusPx; dy++) {
+      for (int dx = -radiusPx; dx <= radiusPx; dx++) {
+        if (dx * dx + dy * dy <= r2) {
+          offsets.add((dx, dy));
+        }
+      }
+    }
+
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        if (mask[y * w + x] == 1) {
+          final p = canvas.getPixel(x, y);
+          out.setPixelRgba(x, y, p.r, p.g, p.b, p.a);
+          continue;
+        }
+        bool nearOpaque = false;
+        for (final (dx, dy) in offsets) {
+          final nx = x + dx;
+          final ny = y + dy;
+          if (nx >= 0 && nx < w && ny >= 0 && ny < h && mask[ny * w + nx] == 1) {
+            nearOpaque = true;
+            break;
+          }
+        }
+        if (nearOpaque) {
+          out.setPixelRgba(x, y, 255, 255, 255, 255);
+        }
+      }
+    }
+    return out;
+  }
+
+  /// Flatten alpha channel onto solid white background when transparency is disabled.
+  static img.Image _flattenWhiteBackground(img.Image canvas) {
+    final bg = img.Image(
+      width: canvas.width,
+      height: canvas.height,
+      numChannels: 4,
+    );
+    img.fill(bg, color: img.ColorRgba8(255, 255, 255, 255));
+    img.compositeImage(bg, canvas);
+    return bg;
+  }
+
+  static Uint8List _isolateExportHighResPng(Map<String, dynamic> input) {
+    final sourceBytes = input['bytes'] as Uint8List;
+    final keepTransparency = (input['keepTransparency'] as bool?) ?? true;
+    final dieCutOutline = (input['dieCutOutline'] as bool?) ?? false;
+
+    final original = img.decodeImage(sourceBytes);
+    if (original == null) {
+      throw Exception('Format gambar tidak dapat dibaca oleh sistem.');
+    }
+
+    const int dim = 1024;
+    const int box = 960;
+    int targetW;
+    int targetH;
+    if (original.width >= original.height) {
+      targetW = box;
+      targetH = (original.height * box / original.width).round().clamp(1, dim);
+    } else {
+      targetH = box;
+      targetW = (original.width * box / original.height).round().clamp(1, dim);
+    }
+
+    final resized = img.copyResize(
+      original,
+      width: targetW,
+      height: targetH,
+      interpolation: img.Interpolation.linear,
+    );
+    var canvas = img.Image(width: dim, height: dim, numChannels: 4);
+    img.compositeImage(
+      canvas,
+      resized,
+      dstX: (dim - resized.width) ~/ 2,
+      dstY: (dim - resized.height) ~/ 2,
+    );
+    if (dieCutOutline) {
+      canvas = _applyDieCutOutline(canvas, radiusPx: 8);
+    }
+    if (!keepTransparency) {
+      canvas = _flattenWhiteBackground(canvas);
+    }
+    return Uint8List.fromList(img.encodePng(canvas));
+  }
+
+  /// Center-crop [src] into an exact 1:1 square (`min(width, height)`) without
+  /// adding any background or letterbox margins (zoom-to-fill / cover behavior).
+  static img.Image _centerCropToSquare(img.Image src) {
+    final oriented = img.bakeOrientation(src);
+    if (oriented.width == oriented.height) return oriented;
+    final side = math.min(oriented.width, oriented.height);
+    final cropX = (oriented.width - side) ~/ 2;
+    final cropY = (oriented.height - side) ~/ 2;
+    return img.copyCrop(
+      oriented,
+      x: cropX,
+      y: cropY,
+      width: side,
+      height: side,
     );
   }
 
@@ -780,12 +1057,18 @@ class StickerImageProcessor {
   static ProcessedStickerResult _isolateProcessSticker(dynamic input) {
     Uint8List sourceBytes;
     int maxBytes = maxFileSizeBytes;
+    bool keepTransparency = true;
+    bool dieCutOutline = false;
+    bool centerCropSquare = false;
 
     if (input is Uint8List) {
       sourceBytes = input;
     } else if (input is Map) {
       sourceBytes = input['bytes'] as Uint8List;
       maxBytes = (input['maxBytes'] as int?) ?? maxFileSizeBytes;
+      keepTransparency = (input['keepTransparency'] as bool?) ?? true;
+      dieCutOutline = (input['dieCutOutline'] as bool?) ?? false;
+      centerCropSquare = (input['centerCropSquare'] as bool?) ?? false;
     } else {
       throw Exception('Format argumen pemrosesan stiker tidak valid.');
     }
@@ -795,9 +1078,12 @@ class StickerImageProcessor {
       throw Exception('Format gambar tidak dapat dibaca oleh sistem.');
     }
 
-    // If the input is already a compliant 512x512 static WebP within the size limit,
-    // preserve its exact format and bytes without re-shrinking or re-encoding.
-    if (isWebpFormat(sourceBytes) &&
+    // If the input is already a compliant 512x512 static WebP within the size limit
+    // and no post-processing transforms are requested, preserve exact bytes.
+    if (!centerCropSquare &&
+        keepTransparency &&
+        !dieCutOutline &&
+        isWebpFormat(sourceBytes) &&
         !isAnimatedWebp(sourceBytes) &&
         original.width == stickerDimension &&
         original.height == stickerDimension &&
@@ -807,6 +1093,114 @@ class StickerImageProcessor {
         width: stickerDimension,
         height: stickerDimension,
         byteSize: sourceBytes.lengthInBytes,
+      );
+    }
+
+    if (centerCropSquare) {
+      final cropped = _centerCropToSquare(original);
+
+      img.Image makeSquareCoverCanvas({int? softWorkSize}) {
+        img.Image canvas;
+        if (softWorkSize != null && softWorkSize < stickerDimension) {
+          final soft = img.copyResize(
+            cropped,
+            width: softWorkSize,
+            height: softWorkSize,
+            interpolation: img.Interpolation.average,
+          );
+          canvas = img.copyResize(
+            soft,
+            width: stickerDimension,
+            height: stickerDimension,
+            interpolation: img.Interpolation.linear,
+          );
+        } else if (cropped.width == stickerDimension &&
+            cropped.height == stickerDimension) {
+          canvas = _toStandaloneRgbaFrame(cropped);
+        } else {
+          canvas = img.copyResize(
+            cropped,
+            width: stickerDimension,
+            height: stickerDimension,
+            interpolation: img.Interpolation.linear,
+          );
+        }
+        if (canvas.numChannels != 4) {
+          canvas = _toStandaloneRgbaFrame(canvas);
+        }
+        if (dieCutOutline) {
+          canvas = _applyDieCutOutline(canvas, radiusPx: 4);
+        }
+        if (!keepTransparency) {
+          canvas = _flattenWhiteBackground(canvas);
+        }
+        return canvas;
+      }
+
+      Uint8List encodeStaticLossy(img.Image image, {required int quality}) {
+        return Uint8List.fromList(
+          img.encodeWebP(
+            image,
+            singleFrame: true,
+            lossless: false,
+            exact: false,
+            quality: quality,
+            method: 4,
+            alphaQuality: 90,
+          ),
+        );
+      }
+
+      final fullCanvas = makeSquareCoverCanvas();
+      Uint8List bestBytes = encodeStaticLossy(fullCanvas, quality: 88);
+      if (bestBytes.lengthInBytes <= maxBytes) {
+        return ProcessedStickerResult(
+          webpBytes: bestBytes,
+          width: stickerDimension,
+          height: stickerDimension,
+          byteSize: bestBytes.lengthInBytes,
+        );
+      }
+
+      for (final quality in const [78, 68, 56, 44, 32, 22]) {
+        final cand = encodeStaticLossy(fullCanvas, quality: quality);
+        if (cand.lengthInBytes < bestBytes.lengthInBytes) {
+          bestBytes = cand;
+        }
+        if (cand.lengthInBytes <= maxBytes) {
+          return ProcessedStickerResult(
+            webpBytes: cand,
+            width: stickerDimension,
+            height: stickerDimension,
+            byteSize: cand.lengthInBytes,
+          );
+        }
+      }
+
+      // High-noise fallback: gently low-pass soften while ALWAYS keeping full 512x512 edge-to-edge 1:1
+      for (final workSize in const [416, 352, 288]) {
+        final softCanvas = makeSquareCoverCanvas(softWorkSize: workSize);
+        for (final quality in const [36, 22, 14]) {
+          final cand = encodeStaticLossy(softCanvas, quality: quality);
+          if (cand.lengthInBytes < bestBytes.lengthInBytes) {
+            bestBytes = cand;
+          }
+          if (cand.lengthInBytes <= maxBytes) {
+            return ProcessedStickerResult(
+              webpBytes: cand,
+              width: stickerDimension,
+              height: stickerDimension,
+              byteSize: cand.lengthInBytes,
+            );
+          }
+        }
+      }
+
+      return ProcessedStickerResult(
+        webpBytes: bestBytes,
+        width: stickerDimension,
+        height: stickerDimension,
+        byteSize: bestBytes.lengthInBytes,
       );
     }
 
@@ -831,7 +1225,7 @@ class StickerImageProcessor {
         interpolation: img.Interpolation.linear,
       );
 
-      final canvas = img.Image(
+      var canvas = img.Image(
         width: stickerDimension,
         height: stickerDimension,
         numChannels: 4,
@@ -840,6 +1234,12 @@ class StickerImageProcessor {
       final dstX = (stickerDimension - resized.width) ~/ 2;
       final dstY = (stickerDimension - resized.height) ~/ 2;
       img.compositeImage(canvas, resized, dstX: dstX, dstY: dstY);
+      if (dieCutOutline) {
+        canvas = _applyDieCutOutline(canvas, radiusPx: 4);
+      }
+      if (!keepTransparency) {
+        canvas = _flattenWhiteBackground(canvas);
+      }
       return canvas;
     }
 
@@ -1029,17 +1429,20 @@ class StickerImageProcessor {
         .toList();
     final rawFrames = (map['frames'] as List<dynamic>?)?.map((e) => e as Uint8List).toList();
     final defaultFrameDuration = (map['frameDurationMs'] as int?) ?? 100;
-    final maxDurationMs = (map['maxDurationMs'] as int?) ?? 10000;
+    final maxDurationMs = (map['maxDurationMs'] as int?) ?? maxAnimatedDurationMs;
     final maxBytes = (map['maxBytes'] as int?) ?? maxAnimatedFileSizeBytes;
-    final displayBox =
-        ((map['displayBox'] as int?) ?? targetInnerBox).clamp(256, stickerDimension);
+    final centerCropSquare = (map['centerCropSquare'] as bool?) ?? false;
+    final displayBox = centerCropSquare
+        ? stickerDimension
+        : ((map['displayBox'] as int?) ?? targetInnerBox)
+            .clamp(256, stickerDimension);
     final progressPort = map['progressPort'] as SendPort?;
     void emitProgress(double value, [String? stage]) {
       progressPort?.send({'type': 'progress', 'value': value, 'stage': stage});
     }
 
     emitProgress(0.08, 'Menyiapkan frame animasi...');
-    const int maxWorkingFrames = 240;
+    const int maxWorkingFrames = 300;
     List<img.Image> frameImages = [];
     List<int> frameDurations = [];
 
@@ -1088,12 +1491,14 @@ class StickerImageProcessor {
         return _isolateProcessSticker({
           'bytes': bytes,
           'maxBytes': maxBytes,
+          'centerCropSquare': centerCropSquare,
         });
       }
 
       // If the input is already a compliant 512x512 animated WebP within duration and size limits,
       // preserve its exact format and bytes without re-shrinking or re-encoding.
-      if (isAnimatedWebp(bytes) &&
+      if (!centerCropSquare &&
+          isAnimatedWebp(bytes) &&
           decodedAnim.width == stickerDimension &&
           decodedAnim.height == stickerDimension &&
           bytes.lengthInBytes <= maxBytes) {
@@ -1204,7 +1609,8 @@ class StickerImageProcessor {
           (softWorkBox != null && softWorkBox < displaySize) ? softWorkBox : displaySize;
 
       for (int i = 0; i < frames.length; i++) {
-        final src = frames[i];
+        final rawSrc = frames[i];
+        final src = centerCropSquare ? _centerCropToSquare(rawSrc) : rawSrc;
         final targetFrame = i == 0
             ? animation
             : animation.addFrame(img.Image(
@@ -1477,17 +1883,38 @@ class StickerImageProcessor {
   }
 
   /// Generate tray icon (96x96 PNG, under 50KB) from source image bytes.
-  static Future<Uint8List> generateTrayIcon(Uint8List sourceBytes) async {
-    return await compute(_isolateProcessTrayIcon, sourceBytes);
+  /// When [centerCropSquare] is `true`, center-crops to 1:1 and fills 96x96 edge-to-edge.
+  static Future<Uint8List> generateTrayIcon(
+    Uint8List sourceBytes, {
+    bool centerCropSquare = false,
+  }) async {
+    return await compute(_isolateProcessTrayIcon, {
+      'bytes': sourceBytes,
+      'centerCropSquare': centerCropSquare,
+    });
   }
 
   /// Background isolate tray icon generator (decodes frame 0 only for animated inputs).
-  static Uint8List _isolateProcessTrayIcon(Uint8List sourceBytes) {
+  static Uint8List _isolateProcessTrayIcon(dynamic input) {
+    final Uint8List sourceBytes;
+    final bool centerCropSquare;
+    if (input is Uint8List) {
+      sourceBytes = input;
+      centerCropSquare = false;
+    } else if (input is Map) {
+      sourceBytes = input['bytes'] as Uint8List;
+      centerCropSquare = (input['centerCropSquare'] as bool?) ?? false;
+    } else {
+      throw Exception('Format argumen tray icon tidak valid.');
+    }
+
     final decodedFrame0 = img.decodeImage(sourceBytes, frame: 0);
     if (decodedFrame0 == null) {
       throw Exception('Format gambar tidak dapat dibaca.');
     }
-    final original = _toStandaloneRgbaFrame(decodedFrame0);
+    final standalone = _toStandaloneRgbaFrame(decodedFrame0);
+    final original =
+        centerCropSquare ? _centerCropToSquare(standalone) : standalone;
 
     int targetWidth;
     int targetHeight;

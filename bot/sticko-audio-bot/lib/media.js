@@ -10,7 +10,8 @@ const execFileAsync = promisify(execFile);
 // Reserve ~2–4 KB headroom below WhatsApp's 100 KB / 500 KB limits so EXIF injection never exceeds limits
 const STATIC_STICKER_MAX_BYTES = 98 * 1024;
 const ANIMATED_STICKER_MAX_BYTES = 496 * 1024;
-const FFMPEG_TIMEOUT_MS = 60_000;
+export const MAX_STICKER_DURATION_SECONDS = 15;
+const FFMPEG_TIMEOUT_MS = 90_000;
 
 const FONT_CANDIDATES = [
   process.env.STICKO_FONT_PATH,
@@ -106,15 +107,32 @@ export async function probeMediaInfo(filePath) {
   }
 }
 
-export async function probeAudioDurationSeconds(filePath, fallbackSeconds = 5, maxSeconds = 10) {
+export async function probeAudioDurationSeconds(
+  filePath,
+  fallbackSeconds = 5,
+  maxSeconds = MAX_STICKER_DURATION_SECONDS,
+) {
   const info = await probeMediaInfo(filePath);
   const raw = info.duration > 0 ? info.duration : fallbackSeconds;
   return Math.min(Math.max(Math.ceil(raw), 1), maxSeconds);
 }
 
-export async function convertToOpusBuffer(inputPath, workDir, maxSeconds = 10) {
+export async function convertToOpusBuffer(
+  inputPath,
+  workDir,
+  maxSeconds = MAX_STICKER_DURATION_SECONDS,
+  { tailPadSeconds = 0.25 } = {},
+) {
   const outPath = path.join(workDir, `sound_${Date.now()}_${Math.floor(Math.random() * 10000)}.ogg`);
-  const clampedMax = Math.min(Math.max(Number(maxSeconds) || 10, 1), 300);
+  const clampedMax = Math.min(Math.max(Number(maxSeconds) || MAX_STICKER_DURATION_SECONDS, 1), 300);
+  const safeTailPad = Math.min(Math.max(Number(tailPadSeconds) || 0, 0), 1);
+  // Keep a small trailing silence cushion (default 250ms, ~20 bytes in VBR Opus) so WhatsApp
+  // Android's Ogg Opus player teardown never clips the final word/beat of a sound sticker.
+  const audioFilter =
+    safeTailPad > 0
+      ? `aresample=async=1:first_pts=0,apad=pad_dur=${safeTailPad}`
+      : 'aresample=async=1:first_pts=0';
+  const encodeLimit = Number((clampedMax + safeTailPad).toFixed(3));
   await runBin('ffmpeg', [
     '-y',
     '-i',
@@ -125,9 +143,9 @@ export async function convertToOpusBuffer(inputPath, workDir, maxSeconds = 10) {
     '-map_metadata',
     '-1',
     '-t',
-    String(clampedMax),
+    String(encodeLimit),
     '-af',
-    'aresample=async=1:first_pts=0',
+    audioFilter,
     '-c:a',
     'libopus',
     '-ac',
@@ -200,6 +218,7 @@ export async function convertMediaToVoiceNote(inputPath, workDir, maxSeconds = 3
     inputPath,
     workDir,
     maxSeconds,
+    { tailPadSeconds: 0 },
   );
   const waveform = await generateAudioWaveform(outPath, 64);
   return { opusBuffer, actualSeconds, waveform };
@@ -327,6 +346,7 @@ async function encodeAnimatedStickerPass({
   compressionLevel = 6,
   preset = 'picture',
   isFullSquare = false,
+  maxSeconds = MAX_STICKER_DURATION_SECONDS,
 }) {
   const outPath = path.join(
     workDir,
@@ -356,7 +376,7 @@ async function encodeAnimatedStickerPass({
     inputPath,
     '-an',
     '-t',
-    '10',
+    String(maxSeconds),
     '-vf',
     vf,
     '-vcodec',
@@ -390,7 +410,15 @@ function estimateWebpQualityForBudget(measuredBytes, measuredQ, targetBytes, min
 
 // Prioritizes smooth high FPS (30 -> 24 -> 20 -> 18 -> 15 FPS) with clean independent `libwebp` frames
 // (full 512px, zero ghosting drift, accurate BT.709->RGB colors) strictly under 500 KB (`496 KB` raw).
-export async function convertVideoToAnimatedWebpBuffer(inputPath, workDir) {
+export async function convertVideoToAnimatedWebpBuffer(
+  inputPath,
+  workDir,
+  { maxSeconds = MAX_STICKER_DURATION_SECONDS } = {},
+) {
+  const clampedMaxSeconds = Math.min(
+    Math.max(Number(maxSeconds) || MAX_STICKER_DURATION_SECONDS, 1),
+    MAX_STICKER_DURATION_SECONDS,
+  );
   const [info, codec] = await Promise.all([
     probeMediaInfo(inputPath),
     resolveAnimatedWebpCodec(),
@@ -419,6 +447,7 @@ export async function convertVideoToAnimatedWebpBuffer(inputPath, workDir) {
       compressionLevel: 6,
       preset: 'picture',
       isFullSquare,
+      maxSeconds: clampedMaxSeconds,
     });
     if (!bestBuf || buf.byteLength < bestBuf.byteLength) {
       bestBuf = buf;
@@ -481,8 +510,8 @@ export async function convertVideoToAnimatedWebpBuffer(inputPath, workDir) {
     }
   }
 
-  // Stage 3: Dense 7-10s high-motion clips — prefer keeping smooth 20->18->15 FPS with gentle
-  // bicubic scaling (416/368px) BEFORE ever dropping down to 12 FPS as final safety net.
+  // Stage 3: Dense 7-15s high-motion clips — prefer keeping smooth 20->18->15 FPS with gentle
+  // bicubic scaling (416/368px) before stepping down to 12/10/8 FPS as final 500 KB safety net.
   const stage3Plans = [
     { fps: Math.min(baseFps, 20), scale: 416, q: 26 },
     { fps: Math.min(baseFps, 18), scale: 416, q: 24 },
@@ -491,6 +520,9 @@ export async function convertVideoToAnimatedWebpBuffer(inputPath, workDir) {
     { fps: Math.min(baseFps, 15), scale: 368, q: 18 },
     { fps: Math.min(baseFps, 12), scale: 384, q: 22 },
     { fps: Math.min(baseFps, 12), scale: 320, q: 16 },
+    { fps: Math.min(baseFps, 10), scale: 320, q: 15 },
+    { fps: Math.min(baseFps, 8), scale: 288, q: 14 },
+    { fps: Math.min(baseFps, 8), scale: 256, q: 10 },
   ];
   for (const plan of stage3Plans) {
     const buf = await runPass(plan.fps, plan.scale, plan.q);
@@ -880,6 +912,154 @@ export async function createStickerMemeWebpBuffer(inputPath, workDir, { topText 
       '-y',
       '-i',
       inputPath,
+      '-frames:v',
+      '1',
+      '-vf',
+      vf,
+      '-vcodec',
+      'libwebp',
+      '-lossless',
+      '0',
+      '-compression_level',
+      '6',
+      '-q:v',
+      String(q),
+      outPath,
+    ]);
+    lastBuf = await fs.promises.readFile(outPath);
+    if (lastBuf.byteLength <= STATIC_STICKER_MAX_BYTES) {
+      return lastBuf;
+    }
+  }
+  return lastBuf;
+}
+
+function wrapBratText(rawText, maxCharsPerLine = 14, maxLines = 7) {
+  const cleaned = String(rawText || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  if (!cleaned) return [];
+  const words = cleaned.split(' ');
+  const lines = [];
+  let current = '';
+
+  const pushChunkedWord = (word) => {
+    let rest = word;
+    while (rest.length > maxCharsPerLine && lines.length < maxLines) {
+      lines.push(rest.slice(0, maxCharsPerLine));
+      rest = rest.slice(maxCharsPerLine);
+    }
+    return rest;
+  };
+
+  for (const word of words) {
+    if (lines.length >= maxLines) break;
+    if (!current) {
+      current = word.length > maxCharsPerLine ? pushChunkedWord(word) : word;
+    } else if ((current.length + 1 + word.length) <= maxCharsPerLine) {
+      current += ' ' + word;
+    } else {
+      lines.push(current);
+      if (lines.length >= maxLines) {
+        current = '';
+        break;
+      }
+      current = word.length > maxCharsPerLine ? pushChunkedWord(word) : word;
+    }
+  }
+  if (current && lines.length < maxLines) {
+    lines.push(current);
+  }
+  return lines;
+}
+
+/**
+ * Generates a 512x512 Brat-style text sticker WebP (<= 98 KB) using pure FFmpeg.
+ * Matches Sticko's authentic Brat aesthetic: 86% condensed horizontal squish,
+ * auto-fitted lowercase sans-serif layout, and subtle lo-fi Gaussian blur.
+ */
+export async function createBratStickerWebpBuffer(
+  rawText,
+  workDir,
+  { bgColor = 'white', textColor = 'black', lowercase = true, blur = true } = {},
+) {
+  const cleaned = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) {
+    throw new Error('Teks brat tidak boleh kosong.');
+  }
+
+  const display = lowercase ? cleaned.toLowerCase() : cleaned;
+  const charCount = display.length;
+
+  let maxCharsPerLine;
+  let fontSize;
+  if (charCount <= 8) {
+    maxCharsPerLine = 8;
+    fontSize = 104;
+  } else if (charCount <= 18) {
+    maxCharsPerLine = 10;
+    fontSize = 84;
+  } else if (charCount <= 36) {
+    maxCharsPerLine = 13;
+    fontSize = 68;
+  } else if (charCount <= 64) {
+    maxCharsPerLine = 15;
+    fontSize = 56;
+  } else if (charCount <= 105) {
+    maxCharsPerLine = 18;
+    fontSize = 46;
+  } else {
+    maxCharsPerLine = 22;
+    fontSize = 38;
+  }
+
+  const lines = wrapBratText(display, maxCharsPerLine, 7);
+  if (lines.length === 0) {
+    throw new Error('Teks brat tidak boleh kosong.');
+  }
+
+  // Re-adjust font size downward if many lines were wrapped so block stays inside 512px height
+  const maxBlockHeight = 436;
+  let lineStep = Math.round(fontSize * 1.08);
+  while (lines.length * lineStep > maxBlockHeight && fontSize > 26) {
+    fontSize -= 4;
+    lineStep = Math.round(fontSize * 1.08);
+  }
+
+  const fontPath = findAvailableFontPath();
+  const fontArg = fontPath ? `fontfile='${escapeFilterPath(fontPath)}':` : '';
+
+  // Render on wider 595x512 canvas then scale to 512x512 for authentic ~86% horizontal squish
+  const canvasW = 595;
+  const canvasH = 512;
+  const totalBlockH = (lines.length - 1) * lineStep + fontSize;
+  const startY = Math.max(36, Math.round((canvasH - totalBlockH) / 2));
+
+  const filters = [];
+  for (let i = 0; i < lines.length; i++) {
+    const lineFile = path.join(workDir, `brat_line_${i}.txt`);
+    await fs.promises.writeFile(lineFile, lines[i], 'utf8');
+    const yPos = startY + i * lineStep;
+    filters.push(
+      `drawtext=${fontArg}textfile='${escapeFilterPath(lineFile)}':expansion=none:fontcolor=${textColor}:fontsize=${fontSize}:x=(w-text_w)/2:y=${yPos}`,
+    );
+  }
+
+  filters.push('scale=512:512:flags=lanczos');
+  if (blur) {
+    filters.push('gblur=sigma=1.35');
+  }
+
+  const vf = filters.join(',');
+  const qualities = [85, 72, 58, 42, 28];
+  let lastBuf = null;
+
+  for (const q of qualities) {
+    const outPath = path.join(workDir, `brat_${q}_${Date.now()}.webp`);
+    await runBin('ffmpeg', [
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      `color=c=${bgColor}:s=${canvasW}x${canvasH}:d=1`,
       '-frames:v',
       '1',
       '-vf',

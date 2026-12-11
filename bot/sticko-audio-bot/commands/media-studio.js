@@ -13,8 +13,10 @@ import {
   convertVideoToAnimatedWebpBuffer,
   convertWebpToMp4,
   convertWebpToPng,
+  createBratStickerWebpBuffer,
   createStickerMemeWebpBuffer,
   createTempWorkDir,
+  MAX_STICKER_DURATION_SECONDS,
   probeMediaInfo,
 } from '../lib/media.js';
 import {
@@ -157,6 +159,49 @@ export function parseMemeArgs(rawArgs) {
   return { topText: '', bottomText: trimmed };
 }
 
+function extractQuotedText(msg) {
+  const directContent = extractMessageContent(msg?.message);
+  const contextInfo =
+    directContent?.extendedTextMessage?.contextInfo ||
+    directContent?.imageMessage?.contextInfo ||
+    directContent?.videoMessage?.contextInfo ||
+    null;
+  const quoted = contextInfo?.quotedMessage
+    ? extractMessageContent(contextInfo.quotedMessage)
+    : null;
+  if (!quoted) return '';
+  return String(
+    quoted.conversation ||
+      quoted.extendedTextMessage?.text ||
+      quoted.imageMessage?.caption ||
+      quoted.videoMessage?.caption ||
+      '',
+  ).trim();
+}
+
+export function parseBratArgs(rawArgs, quotedText = '') {
+  let rest = String(rawArgs || '').trim();
+  let bgColor = 'white';
+  let textColor = 'black';
+
+  const flagMatch = rest.match(/^-(hitam|black|dark|hijau|green)(?:[\s\n]+([\s\S]*))?$/i);
+  if (flagMatch) {
+    const mode = flagMatch[1].toLowerCase();
+    rest = (flagMatch[2] || '').trim();
+    if (mode === 'hitam' || mode === 'black' || mode === 'dark') {
+      bgColor = 'black';
+      textColor = 'white';
+    } else if (mode === 'hijau' || mode === 'green') {
+      bgColor = '#8ACE00';
+      textColor = 'black';
+    }
+  }
+
+  const finalText = rest || String(quotedText || '').trim();
+  if (!finalText) return null;
+  return { text: finalText, bgColor, textColor };
+}
+
 async function downloadCheckedMedia(sock, target, logger, downloadFn = downloadMediaMessage) {
   const declaredBytes = Number(target.info?.fileLength || 0);
   if (declaredBytes > MAX_INCOMING_MEDIA_BYTES) {
@@ -185,7 +230,7 @@ export const mediaStudioCommands = [
     aliases: ['stikeraudio', 'audio'],
     category: CATEGORY,
     usage: '`!sa [Paket|Author]`',
-    description: 'Video (maks 10 dtk) ke stiker audio bersuara',
+    description: `Video ≤${MAX_STICKER_DURATION_SECONDS} dtk ke stiker audio`,
     mediaJob: true,
     doneEmoji: '🔊',
     async execute({ sock, msg, replyJid, argsText, sender, logger, downloadMedia }) {
@@ -196,7 +241,7 @@ export const mediaStudioCommands = [
           replyJid,
           formatUsageGuide(
             'STIKER AUDIO',
-            'Kirim atau balas video bersuara (maksimal 10 detik) dengan perintah:',
+            `Kirim atau balas video bersuara (maksimal ${MAX_STICKER_DURATION_SECONDS} detik) dengan perintah:`,
             ['`!sa`', '`!sa NamaPaket|Author`'],
           ),
           { quoted: msg },
@@ -205,13 +250,13 @@ export const mediaStudioCommands = [
       }
 
       const declaredSeconds = Number(target.info?.seconds || 0);
-      if (declaredSeconds > 11) {
+      if (declaredSeconds > MAX_STICKER_DURATION_SECONDS + 1) {
         await sender.sendText(
           sock,
           replyJid,
           formatNotice(
             'PERHATIAN',
-            `Durasi video (${declaredSeconds} detik) melebihi batas maksimal 10 detik untuk stiker audio.`,
+            `Durasi video (${declaredSeconds} detik) melebihi batas maksimal ${MAX_STICKER_DURATION_SECONDS} detik untuk stiker audio.`,
           ),
           { quoted: msg },
         );
@@ -227,13 +272,13 @@ export const mediaStudioCommands = [
         await fs.promises.writeFile(inputPath, videoBuffer);
 
         const info = await probeMediaInfo(inputPath);
-        if (info.duration > 11.2) {
+        if (info.duration > MAX_STICKER_DURATION_SECONDS + 1.2) {
           await sender.sendText(
             sock,
             replyJid,
             formatNotice(
               'PERHATIAN',
-              `Durasi video (${Math.ceil(info.duration)} detik) melebihi batas maksimal 10 detik.`,
+              `Durasi video (${Math.ceil(info.duration)} detik) melebihi batas maksimal ${MAX_STICKER_DURATION_SECONDS} detik.`,
             ),
             { quoted: msg },
           );
@@ -252,10 +297,11 @@ export const mediaStudioCommands = [
           return 'warn';
         }
 
-        const maxSaSec = declaredSeconds > 0 ? Math.min(declaredSeconds, 10) : 10;
+        // Never clamp Opus to WhatsApp's floored integer `videoMessage.seconds` (e.g. 4.85s -> 4s),
+        // which would chop off up to 0.99s of audio at the end of the sticker.
         const [rawWebp, { opusBuffer, actualSeconds }] = await Promise.all([
           convertVideoToAnimatedWebpBuffer(inputPath, workDir),
-          convertToOpusBuffer(inputPath, workDir, maxSaSec),
+          convertToOpusBuffer(inputPath, workDir, MAX_STICKER_DURATION_SECONDS),
         ]);
         const webpBuffer = injectStickerExif(rawWebp, wm);
 
@@ -274,7 +320,7 @@ export const mediaStudioCommands = [
           replyJid,
           formatNotice(
             'GAGAL MEMPROSES',
-            'Video tidak dapat diubah menjadi stiker audio. Pastikan durasi maksimal 10 detik dan memiliki suara.',
+            `Video tidak dapat diubah menjadi stiker audio. Pastikan durasi maksimal ${MAX_STICKER_DURATION_SECONDS} detik dan memiliki suara.`,
           ),
           { quoted: msg },
         );
@@ -289,7 +335,7 @@ export const mediaStudioCommands = [
     aliases: ['stiker', 'sticker'],
     category: CATEGORY,
     usage: '`!s [Paket|Author]`',
-    description: 'Foto, GIF, atau video (maks 10 dtk) ke stiker WA',
+    description: `Foto/GIF/video ≤${MAX_STICKER_DURATION_SECONDS} dtk ke stiker`,
     mediaJob: true,
     doneEmoji: '✨',
     async execute({ sock, msg, replyJid, argsText, sender, logger, downloadMedia }) {
@@ -300,7 +346,7 @@ export const mediaStudioCommands = [
           replyJid,
           formatUsageGuide(
             'STIKER',
-            'Kirim atau balas foto, GIF, atau video (maksimal 10 detik) dengan perintah:',
+            `Kirim atau balas foto, GIF, atau video (maksimal ${MAX_STICKER_DURATION_SECONDS} detik) dengan perintah:`,
             ['`!s`', '`!s NamaPaket|Author`'],
           ),
           { quoted: msg },
@@ -310,13 +356,13 @@ export const mediaStudioCommands = [
 
       if (target.kind === 'video') {
         const declaredSeconds = Number(target.info?.seconds || 0);
-        if (declaredSeconds > 11) {
+        if (declaredSeconds > MAX_STICKER_DURATION_SECONDS + 1) {
           await sender.sendText(
             sock,
             replyJid,
             formatNotice(
               'PERHATIAN',
-              `Durasi video (${declaredSeconds} detik) terlalu panjang. Maksimal 10 detik untuk stiker animasi.`,
+              `Durasi video (${declaredSeconds} detik) terlalu panjang. Maksimal ${MAX_STICKER_DURATION_SECONDS} detik untuk stiker animasi.`,
             ),
             { quoted: msg },
           );
@@ -335,13 +381,13 @@ export const mediaStudioCommands = [
         let rawWebp;
         if (target.kind === 'video') {
           const info = await probeMediaInfo(inputPath);
-          if (info.duration > 11.2) {
+          if (info.duration > MAX_STICKER_DURATION_SECONDS + 1.2) {
             await sender.sendText(
               sock,
               replyJid,
               formatNotice(
                 'PERHATIAN',
-                `Durasi video (${Math.ceil(info.duration)} detik) melebihi batas maksimal 10 detik.`,
+                `Durasi video (${Math.ceil(info.duration)} detik) melebihi batas maksimal ${MAX_STICKER_DURATION_SECONDS} detik.`,
               ),
               { quoted: msg },
             );
@@ -381,7 +427,7 @@ export const mediaStudioCommands = [
     aliases: ['take', 'steal'],
     category: CATEGORY,
     usage: '`!wm Paket|Author`',
-    description: 'Ubah nama paket & author pada stiker',
+    description: 'Ubah watermark paket & author',
     mediaJob: true,
     doneEmoji: '✨',
     async execute({ sock, msg, replyJid, argsText, sender, logger, downloadMedia }) {
@@ -432,7 +478,7 @@ export const mediaStudioCommands = [
     aliases: ['toimage'],
     category: CATEGORY,
     usage: '`!toimg`',
-    description: 'Ubah stiker menjadi gambar PNG',
+    description: 'Stiker ke gambar PNG',
     mediaJob: true,
     doneEmoji: '🖼️',
     async execute({ sock, msg, replyJid, sender, logger, downloadMedia }) {
@@ -492,7 +538,7 @@ export const mediaStudioCommands = [
     aliases: ['tovideo', 'tomp4', 'togif'],
     category: CATEGORY,
     usage: '`!tovid` / `!togif`',
-    description: 'Ubah stiker menjadi video MP4 atau GIF',
+    description: 'Stiker ke video MP4/GIF',
     mediaJob: true,
     doneEmoji: '🎬',
     async execute({ sock, msg, replyJid, commandName, sender, logger, downloadMedia }) {
@@ -555,7 +601,7 @@ export const mediaStudioCommands = [
     aliases: ['toaudio'],
     category: CATEGORY,
     usage: '`!tomp3`',
-    description: 'Ekstrak video atau voice note ke audio MP3',
+    description: 'Video/VN ke audio MP3',
     mediaJob: true,
     doneEmoji: '🎵',
     async execute({ sock, msg, replyJid, sender, logger, downloadMedia }) {
@@ -624,7 +670,7 @@ export const mediaStudioCommands = [
     aliases: ['toptt'],
     category: CATEGORY,
     usage: '`!tovn`',
-    description: 'Ubah video atau audio menjadi voice note (PTT)',
+    description: 'Video/audio ke voice note',
     mediaJob: true,
     doneEmoji: '🎙️',
     async execute({ sock, msg, replyJid, sender, logger, downloadMedia }) {
@@ -698,7 +744,7 @@ export const mediaStudioCommands = [
     aliases: ['stickermeme'],
     category: CATEGORY,
     usage: '`!smeme Atas|Bawah`',
-    description: 'Buat stiker meme dengan teks atas & bawah',
+    description: 'Stiker meme teks atas & bawah',
     mediaJob: true,
     doneEmoji: '✨',
     async execute({ sock, msg, replyJid, argsText, sender, logger, downloadMedia }) {
@@ -757,6 +803,69 @@ export const mediaStudioCommands = [
           formatNotice(
             'GAGAL MEMPROSES',
             'Stiker meme gagal dibuat. Pastikan foto valid dan FFmpeg mendukung filter teks (libfreetype).',
+          ),
+          { quoted: msg },
+        );
+        return 'error';
+      } finally {
+        await cleanupDir(workDir);
+      }
+    },
+  },
+  {
+    name: 'brat',
+    aliases: ['stikerbrat', 'sbrat'],
+    category: CATEGORY,
+    usage: '`!brat Teks`',
+    description: 'Stiker teks gaya brat',
+    mediaJob: true,
+    doneEmoji: '✨',
+    async execute({ sock, msg, replyJid, argsText, sender }) {
+      const parsed = parseBratArgs(argsText, extractQuotedText(msg));
+      if (!parsed) {
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatUsageGuide(
+            'STIKER BRAT',
+            'Kirim teks atau balas pesan teks dengan perintah:',
+            [
+              '`!brat teks kamu di sini` (latar putih)',
+              '`!brat -hitam teks kamu` (latar hitam)',
+              '`!brat -hijau teks kamu` (latar hijau brat)',
+            ],
+          ),
+          { quoted: msg },
+        );
+        return 'warn';
+      }
+
+      let workDir = null;
+      try {
+        workDir = await createTempWorkDir();
+        const rawWebp = await createBratStickerWebpBuffer(parsed.text, workDir, {
+          bgColor: parsed.bgColor,
+          textColor: parsed.textColor,
+        });
+        const taggedWebp = injectStickerExif(rawWebp, {
+          packName: DEFAULT_PACK_NAME,
+          authorName: DEFAULT_AUTHOR_NAME,
+        });
+
+        await sender.sendSticker(sock, replyJid, taggedWebp, {
+          isAnimated: false,
+          quoted: msg,
+        });
+        console.log(`[!brat] Stiker brat terkirim -> ${replyJid.split('@')[0]}`);
+        return 'ok';
+      } catch (err) {
+        console.error('[Cmd:brat]', err?.message || err);
+        await sender.sendText(
+          sock,
+          replyJid,
+          formatNotice(
+            'GAGAL MEMPROSES',
+            'Stiker brat gagal dibuat. Pastikan FFmpeg mendukung filter teks (libfreetype).',
           ),
           { quoted: msg },
         );

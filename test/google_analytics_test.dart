@@ -249,8 +249,11 @@ void main() {
       expect(find.text('GA4'), findsNothing);
 
       // Verify standard permissions UI still displays normally
-      expect(find.text('PERIZINAN APLIKASI'), findsOneWidget);
-      expect(find.text('SETELAN SISTEM ANDROID'), findsOneWidget);
+      expect(find.text('Perizinan & Preferensi'), findsOneWidget);
+      expect(find.text('Akses Perangkat'), findsOneWidget);
+      expect(find.text('Galeri & Media'), findsOneWidget);
+      expect(find.text('Kamera'), findsOneWidget);
+      expect(find.text('Notifikasi Pembaruan'), findsOneWidget);
     });
   });
 }

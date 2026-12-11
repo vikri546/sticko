@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.9+10
+version: 2.0.1+11
 
 environment:
   sdk: '>=3.11.0 <4.0.0'
@@ -70,10 +70,15 @@ flutter:
 
   assets:
     - lib/images/sticko-app.png
+    - lib/images/sticko-app-v2.png
+    - lib/images/sticko-app-v2-apk.png
     - lib/images/homescreen.png
     - lib/images/accountscreen.png
     - lib/images/template-1/
     - lib/images/template-2/
+    - lib/images/template-3/
+    - lib/images/template-4(gif)/
+    - lib/images/template-5(gif)/
     - assets/config/
 
 flutter_launcher_icons:

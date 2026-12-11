@@ -22,11 +22,13 @@
 
     <!-- Android 13+ (API 33+) Notifications for update progress & alerts -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:label="Sticko"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"
         android:requestLegacyExternalStorage="true">
         <activity
@@ -46,11 +48,59 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+        </activity>
+        <!-- Classic Sticko launcher icon (default enabled) -->
+        <activity-alias
+            android:name=".MainActivityClassic"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher"
+            android:label="Sticko"
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <!-- Modern v2 monochrome Sticko launcher icon (toggled from Profil) -->
+        <activity-alias
+            android:name=".MainActivityModern"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_v2"
+            android:roundIcon="@mipmap/ic_launcher_v2"
+            android:label="Sticko"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <!-- Re-sync selected launcher icon alias if an APK update resets manifest defaults -->
+        <receiver
+            android:name=".AppIconSyncReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <!-- Weekly sticker pack status-bar notification receiver & download cancel handler -->
+        <receiver
+            android:name=".WeeklyPackNotificationReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="com.pkri.sticko.ACTION_WEEKLY_PACK_REMINDER" />
+                <action android:name="com.pkri.sticko.ACTION_CANCEL_PACK_DOWNLOAD" />
+            </intent-filter>
+        </receiver>
+        <!-- Background network-aware APK update checker (JobScheduler, survives reboot) -->
+        <service
+            android:name=".BackgroundUpdateCheckJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
         <!-- WhatsApp Sticker Content Provider -->
         <provider
             android:name=".StickerContentProvider"
@@ -100,6 +150,15 @@
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="http" />
+        </intent>
+        <!-- Email / mailto links -->
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="mailto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="mailto" />
         </intent>
         <!-- Play Store / Market links -->
         <intent>

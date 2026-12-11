@@ -1,0 +1,308 @@
+<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"><meta content="mobile_tab" name="shell-type"><link href="https://fonts.googleapis.com" rel="preconnect"><link crossorigin href="https://fonts.gstatic.com" rel="preconnect"><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&amp;display=swap" rel="stylesheet"><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"><style>@layer base{html,body{width:100vw;margin:0;padding:0;background-color:#f8f9fa;}body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent;}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { colors: { "outline": "#76777b", "primary-fixed": "#e3e2e6", "on-surface-variant": "#46464b", "on-tertiary-fixed": "#201b13", "on-secondary-fixed": "#001d32", "outline-variant": "#c7c6cb", "surface": "#f8f9fa", "on-primary-fixed": "#1b1b1f", "on-secondary-fixed-variant": "#2f4960", "tertiary-container": "#201b13", "surface-container-lowest": "#ffffff", "on-tertiary-container": "#8b8278", "background": "#f8f9fa", "surface-container-highest": "#e1e3e4", "inverse-primary": "#c7c6ca", "tertiary-fixed": "#ece1d5", "secondary-fixed-dim": "#afc9e5", "secondary-fixed": "#cde5ff", "on-primary-fixed-variant": "#46464a", "surface-dim": "#d9dadb", "tertiary": "#000000", "error-container": "#ffdad6", "error": "#ba1a1a", "surface-container-low": "#f3f4f5", "on-secondary-container": "#4c657e", "inverse-surface": "#2e3132", "primary": "#000000", "surface-container": "#edeeef", "on-error-container": "#93000a", "on-primary-container": "#848387", "primary-fixed-dim": "#c7c6ca", "tertiary-fixed-dim": "#cfc5b9", "on-secondary": "#ffffff", "on-error": "#ffffff", "secondary-container": "#c8e2ff", "surface-container-high": "#e7e8e9", "surface-tint": "#5e5e62", "on-surface": "#191c1d", "surface-variant": "#e1e3e4", "on-background": "#191c1d", "primary-container": "#1b1b1f", "inverse-on-surface": "#f0f1f2", "secondary": "#476179", "surface-bright": "#f8f9fa", "on-tertiary": "#ffffff", "on-tertiary-fixed-variant": "#4c463d", "on-primary": "#ffffff" }, borderRadius: { "DEFAULT": "0.25rem", "lg": "0.5rem", "xl": "0.75rem", "full": "9999px" }, spacing: { "space-xl": "2rem", "gutter": "0.75rem", "space-lg": "1.5rem", "margin": "1.25rem", "margin-lg": "1.5rem", "gutter-sm": "0.5rem", "space-xs": "0.25rem", "space-md": "1rem", "space-sm": "0.5rem" }, fontFamily: { "body-md": ["Plus Jakarta Sans"], "headline-sm": ["Plus Jakarta Sans"], "label-md": ["Plus Jakarta Sans"], "display-lg": ["Plus Jakarta Sans"], "display-lg-mobile": ["Plus Jakarta Sans"], "label-sm": ["Plus Jakarta Sans"], "body-sm": ["Plus Jakarta Sans"], "label-lg": ["Plus Jakarta Sans"], "headline-md": ["Plus Jakarta Sans"], "body-lg": ["Plus Jakarta Sans"], "headline-lg": ["Plus Jakarta Sans"] }, fontSize: { "body-md": ["14px", { "lineHeight": "22px", "letterSpacing": "0em", "fontWeight": "400" }], "headline-sm": ["16px", { "lineHeight": "24px", "letterSpacing": "-0.01em", "fontWeight": "600" }], "label-md": ["12px", { "lineHeight": "16px", "letterSpacing": "0.02em", "fontWeight": "600" }], "display-lg": ["36px", { "lineHeight": "44px", "letterSpacing": "-0.03em", "fontWeight": "700" }], "display-lg-mobile": ["28px", { "lineHeight": "36px", "letterSpacing": "-0.02em", "fontWeight": "700" }], "label-sm": ["10px", { "lineHeight": "14px", "letterSpacing": "0.04em", "fontWeight": "700" }], "body-sm": ["12px", { "lineHeight": "18px", "letterSpacing": "0.01em", "fontWeight": "400" }], "label-lg": ["14px", { "lineHeight": "20px", "letterSpacing": "0.01em", "fontWeight": "600" }], "headline-md": ["20px", { "lineHeight": "28px", "letterSpacing": "-0.015em", "fontWeight": "600" }], "body-lg": ["16px", { "lineHeight": "26px", "letterSpacing": "-0.005em", "fontWeight": "400" }], "headline-lg": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.02em", "fontWeight": "600" }] } } } };</script></head><body class="bg-surface font-body-md text-on-surface antialiased flex flex-col min-h-[884px] selection:bg-secondary-fixed" data-stitch-vh="min-h-[884px]===min-h-screen"><main class="flex flex-col relative w-full pb-28 bg-surface min-h-[884px] pt-safe" data-stitch-vh="min-h-[884px]===min-h-screen"><div class="flex flex-col w-full px-margin pb-space-xl">
+<!-- Top App Context Bar & Search -->
+<div class="flex flex-col gap-space-sm pt-space-sm">
+<div class="flex items-center justify-between">
+<div>
+<h1 class="font-headline-lg text-headline-lg text-on-surface tracking-tight">Koleksi Saya</h1>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Kelola dan ekspor paket stiker tersimpan Anda</p>
+</div>
+<div class="flex items-center gap-space-xs">
+<button aria-label="Cari stiker" class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-all active:scale-95" id="search-toggle-btn">
+<span class="material-symbols-outlined text-[20px]">search</span>
+</button>
+<button aria-label="Filter koleksi" class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-all active:scale-95">
+<span class="material-symbols-outlined text-[20px]">tune</span>
+</button>
+</div>
+</div>
+<!-- Quick Search Pill (Expandable preview) -->
+<div class="w-full bg-surface-container-lowest rounded-xl shadow-sm px-space-md py-2.5 flex items-center gap-space-sm transition-all duration-200" id="search-bar">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">search</span>
+<input class="bg-transparent font-body-sm text-body-sm text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none w-full" placeholder="Cari stiker, kreator, atau tag..." type="text">
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant/50">mic</span>
+</div>
+</div>
+<!-- Segmented Navigation Chips -->
+<div class="flex items-center gap-gutter-sm mt-space-md overflow-x-auto no-scrollbar py-1">
+<button class="flex items-center gap-1.5 px-space-md py-1.5 rounded-full bg-primary text-on-primary shadow-sm font-label-md text-label-md shrink-0 active:scale-95 transition-transform">
+<span>Tersimpan</span>
+<span class="px-1.5 py-0.2 rounded-full bg-surface-container-lowest/20 font-label-sm text-label-sm">24</span>
+</button>
+<button class="flex items-center gap-1.5 px-space-md py-1.5 rounded-full bg-surface-container-high text-on-surface-variant hover:text-on-surface font-label-md text-label-md shrink-0 active:scale-95 transition-transform">
+<span>Buatan Saya</span>
+<span class="px-1.5 py-0.2 rounded-full bg-surface-container-highest text-on-surface font-label-sm text-label-sm">6</span>
+</button>
+<button class="flex items-center gap-1.5 px-space-md py-1.5 rounded-full bg-surface-container-high text-on-surface-variant hover:text-on-surface font-label-md text-label-md shrink-0 active:scale-95 transition-transform">
+<span>Favorit</span>
+<span class="material-symbols-outlined text-[14px]">star</span>
+</button>
+</div>
+<!-- Quick Stats / Gallery Summary Banner -->
+<div class="mt-space-md bg-surface-container-lowest rounded-xl p-space-md shadow-sm relative overflow-hidden">
+<div class="absolute -right-6 -bottom-6 w-24 h-24 rounded-full bg-secondary-fixed/40 pointer-events-none blur-xl"></div>
+<div class="flex items-center justify-between relative z-10">
+<div class="flex flex-col">
+<span class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Status Koleksi</span>
+<div class="flex items-center gap-2 mt-0.5">
+<span class="font-headline-sm text-headline-sm text-on-surface font-semibold">30 Stiker</span>
+<span class="w-1 h-1 rounded-full bg-outline-variant"></span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">4 Paket Siap</span>
+</div>
+</div>
+<div class="flex items-center gap-1.5 bg-secondary-fixed/50 text-on-secondary-fixed px-space-sm py-1 rounded-full font-label-sm text-label-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary animate-pulse"></span>
+<span>Tersinkronisasi</span>
+</div>
+</div>
+</div>
+<!-- Sticker Packs Grid / List -->
+<div class="flex flex-col gap-space-md mt-space-lg">
+<div class="flex items-center justify-between">
+<span class="font-label-lg text-label-lg text-on-surface">Paket Tersimpan (4)</span>
+<button class="font-label-sm text-label-sm text-secondary hover:underline flex items-center gap-0.5">
+<span>Urutkan</span>
+<span class="material-symbols-outlined text-[14px]">arrow_drop_down</span>
+</button>
+</div>
+<!-- PACK 1: Polos Daily Mood -->
+<div class="bg-surface-container-lowest rounded-xl p-space-md shadow-sm flex flex-col gap-space-sm transition-all hover:shadow-md">
+<div class="flex items-start justify-between">
+<div class="flex flex-col min-w-0">
+<div class="flex items-center gap-2">
+<h2 class="font-headline-sm text-headline-sm text-on-surface truncate">Polos Daily Mood</h2>
+<span class="bg-secondary-fixed text-on-secondary-fixed font-label-sm text-label-sm px-2 py-0.5 rounded-full flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px]">check_circle</span>
+              Terpasang
+            </span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant">18 stiker • Karya Studio Polos</span>
+</div>
+<button aria-label="Menu opsi paket" class="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container active:scale-95">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+<!-- Sticker Peeling Matrix Preview -->
+<div class="grid grid-cols-4 gap-gutter-sm bg-surface-container-low p-space-sm rounded-lg">
+<div class="aspect-square bg-surface-container-lowest rounded-md shadow-sm p-2 flex flex-col items-center justify-center relative overflow-hidden group hover:-translate-y-1 transition-transform">
+<div class="w-2 h-2 absolute top-0 right-0 bg-surface-container-high rounded-bl-sm"></div>
+<img class="w-10 h-10 object-contain" data-alt="Minimalist cute playful sticker of a smiling sleepy ghost face with blushing cheeks, simple black monoline contour on clean pure white background with subtle paper drop shadow" src="https://lh3.googleusercontent.com/aida-public/AB6AXuA4onmHPPI492MCAt5WeheeMoSqq_slpEiKcCwoW4Ywdg1ZgxIa3siQwaq1_SidWTf1LuVTaT02VgkH0Q45IWrk04-Dlon9QPXRbr_n9Jp9t2CClTRB-f37k-Z2YuYxfYnQoGm7y5lK83WqFeHE4XShJOJ7sfg80wslV_0WyaBXJT9xixOmZDRaN3Sy24dhApm7bYN8K05YM75_VbZTwMXZwykW4DmqgymgBuimjdtM">
+<span class="font-label-sm text-[9px] text-on-surface-variant mt-1">Mengantuk</span>
+</div>
+<div class="aspect-square bg-surface-container-lowest rounded-md shadow-sm p-2 flex flex-col items-center justify-center relative overflow-hidden group hover:-translate-y-1 transition-transform">
+<div class="w-2 h-2 absolute top-0 right-0 bg-surface-container-high rounded-bl-sm"></div>
+<img class="w-10 h-10 object-contain" data-alt="Minimalist doodle sticker of an excited cat with sparkling star eyes, clean Japanese aesthetic line art vector, crisp cut vinyl edge on white canvas" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDC39dFAqUUJZHHmxCaTT5-_6kFm6JAVKCJ_02PP_ZfR2Xmi4ycHTY8XrP5WCadtefEM68IvLld-5848yxDip-m6gSfOTogOYqZKgxO0zqMp5kikL8lFU1i44FO6EFMKvf0ZixiCb2xFbHR710qBCt6nVgzt5iULpbqdwX4WjCQNWh-iOgsCPKY5guYU2elSmoYgORLV2Mwp5UWF_HGxtG2o_mMfEOwsWWmsN_vCGN6">
+<span class="font-label-sm text-[9px] text-on-surface-variant mt-1">Semangat</span>
+</div>
+<div class="aspect-square bg-surface-container-lowest rounded-md shadow-sm p-2 flex flex-col items-center justify-center relative overflow-hidden group hover:-translate-y-1 transition-transform">
+<div class="w-2 h-2 absolute top-0 right-0 bg-surface-container-high rounded-bl-sm"></div>
+<img class="w-10 h-10 object-contain" data-alt="Charming aesthetic cute onigiri rice ball sticker with happy blushing expression, thick bold outer sticker outline, calm pastel tones on white background" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAuGMRUBn0aw2G20aBXAE6zpA6oMPIUbhqsWL1x33HrUyj0Zvd8fuBYBIxWPy5lVKlmRR28LHmmJbiYWPidLK39Q62SQgAqyxbjCTW-m6CGX_ndnzLYEzSHzfB0ijuRwPGnEaODdEM_vDIjcW5v5rc6rEeeHRCJTOpO8yWVSmqAwwQQRKnUg8GhZZ-fX4gPGM0dutbV_AMEmk54VKG0fVXaxkplUYqG5l-5HuYpF4Ne">
+<span class="font-label-sm text-[9px] text-on-surface-variant mt-1">Lapar</span>
+</div>
+<div class="aspect-square bg-surface-container-lowest rounded-md shadow-sm p-2 flex flex-col items-center justify-center relative overflow-hidden group hover:-translate-y-1 transition-transform">
+<div class="w-2 h-2 absolute top-0 right-0 bg-surface-container-high rounded-bl-sm"></div>
+<img class="w-10 h-10 object-contain" data-alt="Simple minimal coffee cup sticker with warm steam lines and relaxed smiling face, clean modern vinyl aesthetic cut with soft shadow" src="https://lh3.googleusercontent.com/aida-public/AB6AXuC7rTcI_E6XWu_b93_K81DM08BAb_I_a106WOrKaq_CMlGs0MUE2RIdYGOMWQZMvT2wfGf1hRl8VeTgnyA7GGXyhSPwzDdxyev_18PWePeK3YBgk6ubjAD3kMZzVJWK5zudzYvf-GaJSYBeNJRcTEdhbKX0AP_YmfHiHHu54KzjR7Eu-8Ak5YUntn06hOu1f95_kqFSBwB7ItFPOTC-zXRyTtGova7NxyiKzms5dNiS">
+<span class="font-label-sm text-[9px] text-on-surface-variant mt-1">Santai</span>
+</div>
+</div>
+<!-- Pack Actions -->
+<div class="flex items-center justify-between pt-1">
+<span class="font-label-sm text-label-sm text-on-surface-variant flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">bolt</span>
+          Animasi Aktif
+        </span>
+<div class="flex items-center gap-space-xs">
+<button class="px-space-md h-9 rounded-lg bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-label-md text-label-md flex items-center gap-1.5 active:scale-95 transition-all">
+<span class="material-symbols-outlined text-[16px]">share</span>
+<span>Kirim</span>
+</button>
+<button class="px-space-md h-9 rounded-lg bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md flex items-center gap-1.5 active:scale-95 transition-all shadow-sm">
+<span class="material-symbols-outlined text-[16px]">chat</span>
+<span>Buka WA</span>
+</button>
+</div>
+</div>
+</div>
+<!-- PACK 2: Kata Santai & Kerja -->
+<div class="bg-surface-container-lowest rounded-xl p-space-md shadow-sm flex flex-col gap-space-sm transition-all hover:shadow-md">
+<div class="flex items-start justify-between">
+<div class="flex flex-col min-w-0">
+<div class="flex items-center gap-2">
+<h2 class="font-headline-sm text-headline-sm text-on-surface truncate">Kata Santai &amp; Kerja</h2>
+<span class="bg-secondary-fixed text-on-secondary-fixed font-label-sm text-label-sm px-2 py-0.5 rounded-full flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px]">check_circle</span>
+              Terpasang
+            </span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant">24 stiker • Tipografi Minimalis</span>
+</div>
+<button aria-label="Menu opsi paket" class="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container active:scale-95">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+<!-- Typography Stickers Preview -->
+<div class="grid grid-cols-4 gap-gutter-sm bg-surface-container-low p-space-sm rounded-lg">
+<div class="aspect-square bg-surface-container-lowest rounded-md shadow-sm p-2 flex items-center justify-center text-center font-bold hover:scale-105 transition-transform">
+<div class="px-2 py-1 bg-surface-container-highest rounded font-label-sm text-label-sm tracking-widest text-on-surface">SIAP!</div>
+</div>
+<div class="aspect-square bg-surface-container-lowest rounded-md shadow-sm p-2 flex items-center justify-center text-center font-bold hover:scale-105 transition-transform">
+<div class="px-2 py-1 bg-secondary-fixed rounded font-label-sm text-label-sm text-on-secondary-fixed">otw ☕</div>
+</div>
+<div class="aspect-square bg-surface-container-lowest rounded-md shadow-sm p-2 flex items-center justify-center text-center font-bold hover:scale-105 transition-transform">
+<div class="px-2 py-1 bg-tertiary-fixed rounded font-label-sm text-label-sm text-on-tertiary-fixed">Ngopi?</div>
+</div>
+<div class="aspect-square bg-surface-container-lowest rounded-md shadow-sm p-2 flex items-center justify-center text-center font-bold hover:scale-105 transition-transform">
+<div class="px-2 py-1 bg-primary text-on-primary rounded font-label-sm text-label-sm">ACC ✓</div>
+</div>
+</div>
+<!-- Pack Actions -->
+<div class="flex items-center justify-between pt-1">
+<span class="font-body-sm text-body-sm text-on-surface-variant">Terakhir dipakai 1 jam lalu</span>
+<button class="px-space-md h-9 rounded-lg bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-label-md text-label-md flex items-center gap-1.5 active:scale-95 transition-all">
+<span class="material-symbols-outlined text-[16px]">visibility</span>
+<span>Pratinjau</span>
+</button>
+</div>
+</div>
+<!-- PACK 3: Monokrom Estetik -->
+<div class="bg-surface-container-lowest rounded-xl p-space-md shadow-sm flex flex-col gap-space-sm transition-all hover:shadow-md">
+<div class="flex items-start justify-between">
+<div class="flex flex-col min-w-0">
+<div class="flex items-center gap-2">
+<h2 class="font-headline-sm text-headline-sm text-on-surface truncate">Monokrom Estetik</h2>
+<span class="bg-surface-container-highest text-on-surface-variant font-label-sm text-label-sm px-2 py-0.5 rounded-full">
+              Belum Dipasang
+            </span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant">16 stiker • Geometris &amp; Simbol</span>
+</div>
+<button aria-label="Menu opsi paket" class="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container active:scale-95">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+<!-- Icon Geometry Matrix Preview -->
+<div class="grid grid-cols-4 gap-gutter-sm bg-surface-container-low p-space-sm rounded-lg">
+<div class="aspect-square bg-surface-container-lowest rounded-md shadow-sm p-2 flex flex-col items-center justify-center">
+<span class="material-symbols-outlined text-[26px] text-on-surface" style="font-variation-settings: &#34;FILL&#34; 1;">stars</span>
+<span class="font-label-sm text-[9px] text-on-surface-variant mt-1">Bintang</span>
+</div>
+<div class="aspect-square bg-surface-container-lowest rounded-md shadow-sm p-2 flex flex-col items-center justify-center">
+<span class="material-symbols-outlined text-[26px] text-on-surface" style="font-variation-settings: &#34;FILL&#34; 1;">favorite</span>
+<span class="font-label-sm text-[9px] text-on-surface-variant mt-1">Hati</span>
+</div>
+<div class="aspect-square bg-surface-container-lowest rounded-md shadow-sm p-2 flex flex-col items-center justify-center">
+<span class="material-symbols-outlined text-[26px] text-on-surface">monetization_on</span>
+<span class="font-label-sm text-[9px] text-on-surface-variant mt-1">Koin</span>
+</div>
+<div class="aspect-square bg-surface-container-lowest rounded-md shadow-sm p-2 flex flex-col items-center justify-center">
+<span class="material-symbols-outlined text-[26px] text-on-surface">adjust</span>
+<span class="font-label-sm text-[9px] text-on-surface-variant mt-1">Target</span>
+</div>
+</div>
+<!-- Action Button -->
+<div class="flex items-center justify-between pt-1">
+<span class="font-body-sm text-body-sm text-on-surface-variant">Ukuran file 1.2 MB</span>
+<button class="px-space-md h-9 rounded-lg bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md flex items-center gap-1.5 active:scale-95 transition-all shadow-sm">
+<span class="material-symbols-outlined text-[16px]">add</span>
+<span>Tambah ke WA</span>
+</button>
+</div>
+</div>
+<!-- PACK 4: Stiker Kustom 01 (Buatan Sendiri) -->
+</div>
+<!-- Create New Pack CTA Banner (Papercraft styled empty-state delight) -->
+<div class="mt-space-lg rounded-2xl bg-surface-container-lowest p-space-lg shadow-sm flex flex-col items-center text-center relative overflow-hidden">
+<div class="w-12 h-12 rounded-full bg-secondary-fixed flex items-center justify-center text-on-secondary-fixed mb-space-sm shadow-sm">
+<span class="material-symbols-outlined text-[24px]">auto_awesome</span>
+</div>
+<h3 class="font-headline-sm text-headline-sm text-on-surface">Punya ide stiker baru?</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant max-w-[260px] mt-1 mb-space-md">
+      Ubah foto, teks, atau gambar favoritmu menjadi paket stiker WhatsApp &amp; Telegram dalam 3 langkah mudah.
+    </p>
+<button class="px-space-lg h-11 rounded-lg bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md flex items-center gap-2 active:scale-95 transition-transform shadow-sm">
+<span class="material-symbols-outlined text-[18px]">add_photo_alternate</span>
+<span>+ Buat Paket Baru</span>
+</button>
+</div>
+<!-- Bottom Quick Sync / Multi-select Utility Bar -->
+<div class="mt-space-md bg-surface-container rounded-xl p-space-sm flex items-center justify-between">
+<div class="flex items-center gap-space-xs text-on-surface-variant">
+<span class="material-symbols-outlined text-[18px]">cloud_sync</span>
+<span class="font-body-sm text-body-sm">Penyimpanan lokal: 4.8 MB</span>
+</div>
+<button class="font-label-md text-label-md text-secondary hover:text-on-surface px-space-sm py-1 rounded transition-colors">
+      Pilih Banyak
+    </button>
+</div>
+</div>
+<script>
+  // Simple micro-interaction for search focus & feedback
+  const searchInput = document.querySelector('#search-bar input');
+  const searchBar = document.getElementById('search-bar');
+  if (searchInput && searchBar) {
+    searchInput.addEventListener('focus', () => {
+      searchBar.classList.add('shadow-md');
+    });
+    searchInput.addEventListener('blur', () => {
+      searchBar.classList.remove('shadow-md');
+    });
+  }
+</script></main><div class="fixed inset-0 z-50 flex flex-col justify-end pointer-events-auto" id="create-modal-container"><div class="absolute inset-0 bg-black/40 backdrop-blur-sm transition-opacity"></div><div class="relative z-10 w-full bg-surface-container-lowest rounded-t-[32px] p-6 shadow-2xl flex flex-col max-h-[751px] overflow-y-auto animate-in slide-in-from-bottom duration-300" data-stitch-vh="max-h-[751px]===max-h-[85vh]"><div class="w-12 h-1 bg-surface-variant rounded-full mx-auto mb-4 shrink-0"></div><div class="flex items-start justify-between mb-4"><div class="flex flex-col"><h2 class="font-headline-lg text-headline-lg text-on-surface tracking-tight">Buat Paket Baru</h2><p class="font-body-sm text-body-sm text-on-surface-variant mt-0.5">Buat dan kelompokkan stiker polos ke dalam satu paket koleksi</p></div></div><div class="flex flex-col gap-4 overflow-y-auto pr-0.5"><!-- Cover / Icon Upload Minimal -->
+<div class="flex items-center gap-3 p-3 bg-surface-container-low rounded-xl border border-outline-variant/40">
+  <div class="w-16 h-16 rounded-xl bg-surface-container-lowest border border-dashed border-outline-variant flex flex-col items-center justify-center text-on-surface-variant shrink-0 cursor-pointer hover:border-on-surface transition-colors">
+    <span class="material-symbols-outlined text-[24px]">add_photo_alternate</span>
+    <span class="font-label-sm text-[9px] mt-0.5">Cover</span>
+  </div>
+  <div class="flex flex-col flex-1 min-w-0">
+    <div class="flex items-center gap-1.5">
+      <span class="font-label-md text-label-md text-on-surface font-semibold">Ikon Paket</span>
+      <span class="px-1.5 py-0.2 rounded bg-surface-container-highest text-on-surface-variant font-label-sm text-[9px]">Wajib</span>
+    </div>
+    <p class="font-body-sm text-[12px] text-on-surface-variant mt-0.5">Rasio 1:1, format PNG atau WEBP transparan</p>
+    <div class="mt-1.5">
+      <button type="button" class="px-3 py-1 rounded-lg bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-label-sm text-label-sm transition-colors inline-flex items-center gap-1">
+        <span class="material-symbols-outlined text-[14px]">upload</span>
+        <span>Pilih Gambar</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Nama Paket Stiker -->
+<div class="flex flex-col gap-1.5">
+  <label class="font-label-md text-label-md text-on-surface font-semibold">Nama Paket Stiker</label>
+  <div class="bg-surface-container-low rounded-xl px-3 py-2.5 border border-outline-variant/40 focus-within:border-on-surface transition-colors flex items-center gap-2">
+    <input type="text" placeholder="Nama paket stiker..." class="bg-transparent font-body-md text-body-md text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none w-full">
+  </div>
+</div>
+
+<!-- Nama Author / Kreator -->
+<div class="flex flex-col gap-1.5">
+  <label class="font-label-md text-label-md text-on-surface font-semibold">Nama Author / Kreator</label>
+  <div class="bg-surface-container-low rounded-xl px-3 py-2.5 border border-outline-variant/40 focus-within:border-on-surface transition-colors flex items-center gap-2">
+    <input type="text" placeholder="Nama kreator atau studio..." class="bg-transparent font-body-md text-body-md text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none w-full">
+  </div>
+</div>
+
+<!-- Tipe Paket Stiker -->
+<div class="flex flex-col gap-1.5">
+  <label class="font-label-md text-label-md text-on-surface font-semibold">Tipe Paket Stiker</label>
+  <div class="grid grid-cols-3 gap-2">
+    <button type="button" class="p-2.5 rounded-xl bg-primary text-on-primary flex flex-col items-center justify-center gap-1 transition-all shadow-sm">
+      <span class="material-symbols-outlined text-[20px]">image</span>
+      <span class="font-label-sm text-[12px] font-semibold">Stiker Statis</span>
+    </button>
+    <button type="button" class="p-2.5 rounded-xl bg-surface-container-low hover:bg-surface-container border border-outline-variant/40 text-on-surface flex flex-col items-center justify-center gap-1 transition-all">
+      <span class="material-symbols-outlined text-[20px] text-on-surface-variant">motion_mode</span>
+      <span class="font-label-sm text-[12px] font-semibold">Stiker Animasi</span>
+    </button>
+    <button type="button" class="p-2.5 rounded-xl bg-surface-container-low hover:bg-surface-container border border-outline-variant/40 text-on-surface flex flex-col items-center justify-center gap-1 transition-all">
+      <span class="material-symbols-outlined text-[20px] text-on-surface-variant">volume_up</span>
+      <span class="font-label-sm text-[12px] font-semibold">Stiker Audio</span>
+    </button>
+  </div>
+</div></div><div class="pt-4 pb-safe flex flex-col gap-2 mt-1"><button type="button" class="w-full h-12 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-label-lg text-label-lg transition-all flex items-center justify-center gap-2 shadow-sm active:scale-95"><span class="material-symbols-outlined text-[20px]">add</span><span>Buat Paket</span></button><button type="button" class="w-full h-10 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-label-md text-label-md transition-colors flex items-center justify-center">Batal</button></div></div></div>
+
+
+</body></html>

@@ -18,10 +18,13 @@ import {
   cleanupDir,
   convertToOpusBuffer,
   createTempWorkDir,
+  MAX_STICKER_DURATION_SECONDS,
 } from './lib/media.js';
 import {
   createMediaSender,
+  ensureBaileysBadRequestGuards,
   ensureSoundStickerProtoPatch,
+  normalizeGroupMetadataForSend,
 } from './lib/wa-media.js';
 import {
   classifyDisconnect,
@@ -88,6 +91,7 @@ if (process.env.DEBUG_SIGNAL !== '1') {
 }
 
 ensureSoundStickerProtoPatch();
+ensureBaileysBadRequestGuards();
 
 const PORT = Number(process.env.PORT || 3100);
 const API_KEY = (process.env.STICKO_BOT_API_KEY || '').trim();
@@ -130,12 +134,12 @@ function createMemoryCacheStore(ttlMs = 10 * 60 * 1000, maxEntries = 500) {
       }
       return entry.value;
     },
-    set(key, value) {
+    set(key, value, customTtlMs = ttlMs) {
       if (map.size >= maxEntries) {
         const oldestKey = map.keys().next().value;
         if (oldestKey !== undefined) map.delete(oldestKey);
       }
-      map.set(key, { value, expiresAt: Date.now() + ttlMs });
+      map.set(key, { value, expiresAt: Date.now() + customTtlMs });
     },
     del(key) {
       map.delete(key);
@@ -150,6 +154,7 @@ function createMemoryCacheStore(ttlMs = 10 * 60 * 1000, maxEntries = 500) {
 // fulfill E2EE retry receipts ("Waiting for this message" fix) across session rotations & reconnects.
 const msgRetryCounterCache = createMemoryCacheStore(15 * 60 * 1000, 1000);
 const groupMetadataCache = createMemoryCacheStore(5 * 60 * 1000, 200);
+const userDevicesCache = createMemoryCacheStore(5 * 60 * 1000, 1000);
 const sentMessageStore = new Map();
 const sentMessageById = new Map();
 const lidToPnMap = new Map();
@@ -268,6 +273,7 @@ function getStoredMessage(key) {
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'silent' });
 let activeSocket = null;
+let activeSaveCreds = null;
 let isWaConnected = false;
 let isStartingSocket = false;
 let reconnectTimer = null;
@@ -278,6 +284,35 @@ const waVersionCache = {};
 let connectedBotNumber = null;
 let cachedPairingPhone = normalizePhoneDigits(process.env.PAIRING_PHONE || '');
 let pairingRequestedForCurrentSocket = false;
+let botActionSeq = 0;
+let lastBotAction = null;
+
+function recordBotAction(type, summary) {
+  botActionSeq += 1;
+  lastBotAction = {
+    id: botActionSeq,
+    type: String(type || 'activity'),
+    summary: String(summary || ''),
+    at: new Date().toISOString(),
+  };
+}
+
+function extractLeadingBangCommand(msg) {
+  const m = msg?.message;
+  if (!m) return null;
+  const raw =
+    m.conversation ||
+    m.extendedTextMessage?.text ||
+    m.imageMessage?.caption ||
+    m.videoMessage?.caption ||
+    m.ephemeralMessage?.message?.conversation ||
+    m.ephemeralMessage?.message?.extendedTextMessage?.text ||
+    m.viewOnceMessage?.message?.imageMessage?.caption ||
+    m.viewOnceMessage?.message?.videoMessage?.caption ||
+    '';
+  const match = String(raw).trim().match(/^![a-z0-9_-]+/i);
+  return match ? match[0].toLowerCase() : null;
+}
 
 function scheduleReconnect(delayMs, { forceRefresh = false } = {}) {
   if (forceRefresh) {
@@ -298,7 +333,69 @@ function scheduleReconnect(delayMs, { forceRefresh = false } = {}) {
   }, safeDelay);
 }
 
-const mediaSender = createMediaSender({ rememberSentMessage });
+async function getNormalizedGroupMetadata(sock, jid) {
+  if (!jid || !jid.endsWith('@g.us')) return undefined;
+  const cached = groupMetadataCache.get(jid);
+  if (cached) return cached;
+  if (!sock || typeof sock.groupMetadata !== 'function') return undefined;
+  const raw = await sock.groupMetadata(jid);
+  const normalized = normalizeGroupMetadataForSend(raw, {
+    recordMapping: recordLidMapping,
+    lidToPnMap,
+    pnToLidMap,
+  });
+  if (normalized) {
+    groupMetadataCache.set(jid, normalized);
+  }
+  return normalized;
+}
+
+const mediaSender = createMediaSender({
+  rememberSentMessage,
+  resolveFallbackJid: (jid, sock) => {
+    const norm = jidNormalizedUser(jid);
+    if (norm.endsWith('@lid')) {
+      return lidToPnMap.get(norm) || null;
+    }
+    if (norm.endsWith('@s.whatsapp.net') && (sock || activeSocket)?.authState?.creds?.me?.lid) {
+      return pnToLidMap.get(norm) || null;
+    }
+    return null;
+  },
+  onBadRequest: async ({ sock, jid, nextJid, stage }) => {
+    const targetSock = sock || activeSocket;
+    if (stage === 'switch-jid') {
+      if (jid?.endsWith('@lid') && nextJid?.endsWith('@s.whatsapp.net')) {
+        lidPreferredForPn.delete(jidNormalizedUser(nextJid));
+      }
+      if (nextJid?.endsWith('@lid') && !targetSock?.authState?.creds?.me?.lid && activeSaveCreds) {
+        await ensureBotOwnLid(targetSock, activeSaveCreds);
+      }
+      return true;
+    }
+    if (stage === 'retry-same-jid') {
+      if (jid?.endsWith('@g.us')) {
+        groupMetadataCache.del(jid);
+        return true;
+      }
+      if (jid?.endsWith('@lid') && !targetSock?.authState?.creds?.me?.lid && activeSaveCreds) {
+        await ensureBotOwnLid(targetSock, activeSaveCreds);
+      }
+      const targetUser = jidDecode(jid)?.user;
+      if (targetUser && !userDevicesCache.get(targetUser)) {
+        userDevicesCache.set(targetUser, [], 2 * 60 * 1000);
+        return true;
+      }
+      const meUser = jidDecode(targetSock?.authState?.creds?.me?.id)?.user;
+      if (meUser && !userDevicesCache.get(meUser)) {
+        userDevicesCache.set(meUser, [], 2 * 60 * 1000);
+        return true;
+      }
+      return false;
+    }
+    return false;
+  },
+});
 const commandRouter = createCommandRouter({
   sender: mediaSender,
   logger,
@@ -424,6 +521,9 @@ function resolveReplyJid(msg) {
       recordLidMapping(key.senderLid, cand);
     }
   }
+  if (remoteJid.endsWith('@s.whatsapp.net') && key.senderLid) {
+    recordLidMapping(key.senderLid, remoteJid);
+  }
 
   if (remoteJid.endsWith('@lid')) {
     const normLid = jidNormalizedUser(remoteJid);
@@ -455,15 +555,38 @@ function resolveReplyJid(msg) {
 async function handleIncomingChatMessage(sock, msg) {
   if (!msg?.message || msg.key.fromMe) return;
   const rawRemoteJid = msg.key.remoteJid;
-  if (!rawRemoteJid || rawRemoteJid === 'status@broadcast') return;
+  if (
+    !rawRemoteJid ||
+    rawRemoteJid.endsWith('@broadcast') ||
+    rawRemoteJid.endsWith('@newsletter') ||
+    rawRemoteJid.endsWith('@bot')
+  ) {
+    return;
+  }
 
-  const replyJid = resolveReplyJid(msg);
-  await commandRouter.handleMessage({
+  let replyJid = resolveReplyJid(msg);
+  if (replyJid.endsWith('@lid') && !sock?.authState?.creds?.me?.lid && activeSaveCreds) {
+    await ensureBotOwnLid(sock, activeSaveCreds);
+    if (!sock?.authState?.creds?.me?.lid) {
+      const knownPn = lidToPnMap.get(jidNormalizedUser(replyJid));
+      if (knownPn) replyJid = knownPn;
+    }
+  }
+  const handled = await commandRouter.handleMessage({
     sock,
     msg,
     replyJid,
     rawRemoteJid,
   });
+  if (handled) {
+    const cmdToken = extractLeadingBangCommand(msg);
+    recordBotAction(
+      'command',
+      cmdToken
+        ? `Perintah ${cmdToken} diproses di Termux Chatbot WA.`
+        : 'Perintah baru diproses di Termux Chatbot WA.',
+    );
+  }
 }
 
 async function syncAdminLidMappings(sock) {
@@ -546,6 +669,7 @@ async function startWhatsAppBot() {
     await runOneTimeSessionCleanIfNeeded();
 
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+    activeSaveCreds = saveCreds;
     if (state.creds?.me?.lid && state.creds?.me?.id) {
       state.creds.me.lid = formatMeLidWithDevice(state.creds.me.lid, state.creds.me.id) || state.creds.me.lid;
     }
@@ -581,19 +705,24 @@ async function startWhatsAppBot() {
       syncFullHistory: false,
       shouldSyncHistoryMessage: () => false,
       msgRetryCounterCache,
-      cachedGroupMetadata: async (jid) => groupMetadataCache.get(jid),
+      userDevicesCache,
+      cachedGroupMetadata: async (jid) => getNormalizedGroupMetadata(activeSocket, jid),
       getMessage: async (key) => getStoredMessage(key),
     });
 
     activeSocket = sock;
     sock.ev.on('creds.update', saveCreds);
 
-    // Keep group metadata cache fresh per Baileys README recommendation
+    // Keep group metadata cache fresh & normalized per Baileys README recommendation
     sock.ev.on('groups.update', async (events) => {
       for (const ev of events || []) {
         if (!ev?.id) continue;
         try {
-          const meta = await sock.groupMetadata(ev.id);
+          const meta = normalizeGroupMetadataForSend(await sock.groupMetadata(ev.id), {
+            recordMapping: recordLidMapping,
+            lidToPnMap,
+            pnToLidMap,
+          });
           groupMetadataCache.set(ev.id, meta);
         } catch (_) {
           groupMetadataCache.del(ev.id);
@@ -603,7 +732,11 @@ async function startWhatsAppBot() {
     sock.ev.on('group-participants.update', async (event) => {
       if (!event?.id) return;
       try {
-        const meta = await sock.groupMetadata(event.id);
+        const meta = normalizeGroupMetadataForSend(await sock.groupMetadata(event.id), {
+          recordMapping: recordLidMapping,
+          lidToPnMap,
+          pnToLidMap,
+        });
         groupMetadataCache.set(event.id, meta);
       } catch (_) {
         groupMetadataCache.del(event.id);
@@ -634,6 +767,7 @@ async function startWhatsAppBot() {
           try {
             const rawCode = await sock.requestPairingCode(cachedPairingPhone);
             const formattedCode = rawCode?.match(/.{1,4}/g)?.join('-') || rawCode;
+            recordBotAction('pairing_code', 'Kode Pairing WhatsApp baru dibuat di Termux.');
             console.log('\n╔════════════════════════════════════════════════════╗');
             console.log(`║  🔑 KODE PAIRING WA (${cachedPairingPhone}): ${formattedCode}  `);
             console.log('╚════════════════════════════════════════════════════╝');
@@ -652,13 +786,17 @@ async function startWhatsAppBot() {
         forceVersionRefreshNext = false;
         lastDisconnectInfo = null;
         connectedBotNumber = sock.user?.id?.split(':')[0]?.split('@')[0] || cachedPairingPhone || null;
+        recordBotAction(
+          'wa_connected',
+          `Termux Chatbot WA terhubung${connectedBotNumber ? ` (${connectedBotNumber})` : ''}.`,
+        );
         console.log(`\n✅ Sticko Bot TERHUBUNG ke WhatsApp (Nomor Bot: ${connectedBotNumber || 'aktif'}, WA Web v${version.join('.')})`);
         console.log(`⏰ Jam aktif layanan: ${commandRouter.getScheduleStatus().activeHoursLabel} (setiap hari)`);
         const admins = commandRouter.getAdminNumbers?.() || [];
         if (admins.length > 0) {
           console.log(`👑 Admin bebas jam aktif: ${admins.map((n) => `+${n}`).join(', ')}`);
         }
-        console.log('📋 Perintah aktif: !menu, !sa, !s, !wm, !toimg, !tovid, !togif, !tomp3, !tovn, !smeme, !status, !sticko\n');
+        console.log('📋 Perintah aktif: !menu, !sa, !s, !wm, !toimg, !tovid, !togif, !tomp3, !tovn, !smeme, !brat, !status, !sticko\n');
         ensureBotOwnLid(sock, saveCreds).catch(() => {});
         syncAdminLidMappings(sock).catch(() => {});
       } else if (connection === 'close') {
@@ -673,6 +811,7 @@ async function startWhatsAppBot() {
           reason: info.reasonLabel,
           at: new Date().toISOString(),
         };
+        recordBotAction('wa_disconnected', `Koneksi WhatsApp Termux terputus (${info.reasonLabel}).`);
         const codeLabel = info.statusCode ?? 'network';
         const detail = info.errorMessage ? ` — ${info.errorMessage}` : '';
         console.log(`⚠️ Koneksi WhatsApp terputus (kode: ${codeLabel}${detail}).`);
@@ -702,7 +841,10 @@ async function startWhatsAppBot() {
         try {
           await handleIncomingChatMessage(sock, msg);
         } catch (err) {
-          console.error('[IncomingMsgError]', err?.message || err);
+          const remoteTag = msg?.key?.remoteJid ? ` (${msg.key.remoteJid})` : '';
+          const errCode = err?.output?.statusCode || err?.data;
+          const codeTag = typeof errCode === 'number' ? ` [code=${errCode}]` : '';
+          console.error(`[IncomingMsgError]${remoteTag}${codeTag}`, err?.message || err);
         }
       }
     });
@@ -769,6 +911,7 @@ const server = http.createServer(async (req, res) => {
       appAudioBridgeActive: isWaConnected,
       waVersion: waVersionCache.version ? waVersionCache.version.join('.') : null,
       lastDisconnect: lastDisconnectInfo,
+      lastAction: lastBotAction,
     });
     return;
   }
@@ -860,20 +1003,18 @@ const server = http.createServer(async (req, res) => {
         const webpBuffer = Buffer.from(webpB64, 'base64');
         const rawAudioBuffer = Buffer.from(audioB64, 'base64');
         const ext = String(item.audioExt || 'm4a').replace(/[^a-z0-9]/gi, '') || 'm4a';
-        const durationSec = Math.min(
-          Math.max(Math.round(Number(item.durationMs || 5000) / 1000), 1),
-          10,
-        );
 
         let workDir = null;
         try {
           workDir = await createTempWorkDir();
           const audioInPath = path.join(workDir, `in_${i}.${ext}`);
           await fs.promises.writeFile(audioInPath, rawAudioBuffer);
+          // Encode full audio up to MAX_STICKER_DURATION_SECONDS instead of rounding `durationMs`
+          // to whole seconds (which previously truncated the trailing fractional second).
           const { opusBuffer, actualSeconds } = await convertToOpusBuffer(
             audioInPath,
             workDir,
-            durationSec,
+            MAX_STICKER_DURATION_SECONDS,
           );
 
           await mediaSender.sendSoundSticker(activeSocket, effectiveTargetJid, {
@@ -897,6 +1038,10 @@ const server = http.createServer(async (req, res) => {
       }
 
       console.log(`✅ Terkirim ${sentCount} stiker audio ke ${targetJid.split('@')[0]}`);
+      recordBotAction(
+        'bridge_send',
+        `Bot Termux mengirim ${sentCount} stiker audio ke WhatsApp.`,
+      );
       sendJson(res, 200, {
         ok: true,
         sentCount,
@@ -935,6 +1080,7 @@ process.on('unhandledRejection', (reason) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
+  recordBotAction('server_started', `Server Termux Chatbot WA menyala di port ${PORT}.`);
   const lanUrls = getLocalLanUrls(PORT);
   console.log(`\n🚀 Sticko Bot & Audio Bridge aktif di port ${PORT} (Mode Login: PAIRING CODE)`);
   console.log(`   📱 Di HP Termux yang sama : http://127.0.0.1:${PORT}`);

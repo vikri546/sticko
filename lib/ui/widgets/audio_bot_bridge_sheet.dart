@@ -1,12 +1,13 @@
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:sticker_flutter/services/audio_sticker_bot_service.dart';
+import 'package:sticker_flutter/ui/theme/sticko_theme.dart';
 import 'package:sticker_flutter/ui/widgets/app_notification.dart';
+import 'package:sticker_flutter/ui/widgets/sticko_icons.dart';
 
-/// Centralized Option 1 Bottom Sheet:
-/// Regular users simply enter their own WhatsApp phone number and tap Send
-/// (server connects automatically to the developer's centralized Termux/Cloudflare bot,
-/// while still offering an optional server override field for developers).
+/// Studio-styled Bottom Sheet for configuring and sending Audio Stickers via the
+/// Sticko WhatsApp Chatbot (auto-connects to centralized server when URL is empty).
 class AudioBotBridgeSheet extends StatefulWidget {
   final String title;
   final List<AudioStickerBridgeItem>? itemsToSend;
@@ -38,6 +39,12 @@ class AudioBotBridgeSheet extends StatefulWidget {
 }
 
 class _AudioBotBridgeSheetState extends State<AudioBotBridgeSheet> {
+  static const double _outerRadius = 7.0;
+  static const double _innerRadius = 5.0;
+  static const List<ui.FontFeature> _tabularNums = [
+    ui.FontFeature.tabularFigures(),
+  ];
+
   final _service = AudioStickerBotService();
   late final TextEditingController _urlController;
   late final TextEditingController _userPhoneController;
@@ -86,6 +93,10 @@ class _AudioBotBridgeSheetState extends State<AudioBotBridgeSheet> {
     _botPhoneController.dispose();
     _apiKeyController.dispose();
     super.dispose();
+  }
+
+  Color _hairline(StickoColors c, bool isDark) {
+    return c.outlineVariant.withAlpha(isDark ? 95 : 85);
   }
 
   Future<void> _persistInputs() async {
@@ -184,7 +195,8 @@ class _AudioBotBridgeSheetState extends State<AudioBotBridgeSheet> {
     if (!opened && mounted) {
       AppNotification.show(
         context,
-        message: 'Ketuk Cek Bot terlebih dahulu atau isi Nomor WA Bot untuk menyapa bot.',
+        message:
+            'Ketuk Cek Bot terlebih dahulu atau isi Nomor WA Bot untuk menyapa bot.',
         isSuccess: false,
       );
     }
@@ -192,68 +204,293 @@ class _AudioBotBridgeSheetState extends State<AudioBotBridgeSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final c = StickoColors.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final hasItems = widget.itemsToSend != null && widget.itemsToSend!.isNotEmpty;
+    final line = _hairline(c, isDark);
+    final hasItems =
+        widget.itemsToSend != null && widget.itemsToSend!.isNotEmpty;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF131E24) : Colors.white,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        color: c.surfaceContainerLowest,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+        border: Border(top: BorderSide(color: line)),
       ),
-      padding: EdgeInsets.only(
-        left: 20,
-        right: 20,
-        top: 14,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 42,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.grey.withAlpha(90),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Row(
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.only(bottom: bottomInset),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
-                  padding: const EdgeInsets.all(9),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF09A06).withAlpha(35),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.smart_toy_rounded,
-                    color: Color(0xFFF09A06),
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
+                // Handle + Header
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        widget.title,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 16.5,
-                          fontWeight: FontWeight.bold,
-                          color: isDark ? Colors.white : Colors.black87,
+                      Center(
+                        child: Container(
+                          width: 36,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: c.outlineVariant
+                                .withAlpha(isDark ? 120 : 140),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
                         ),
                       ),
-                      Text(
-                        'Cukup masukkan nomor WA Anda — Chatbot resmi Sticko otomatis mengirimkan Stiker Audio ke chat Anda.',
+                      const SizedBox(height: 14),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: c.surfaceContainerLow,
+                              borderRadius:
+                                  BorderRadius.circular(_innerRadius),
+                              border: Border.all(color: line),
+                            ),
+                            alignment: Alignment.center,
+                            child: WhatsAppLogo(
+                              variant: WhatsAppLogoVariant.bot,
+                              size: 21,
+                              color: c.onSurface,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  widget.title,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: -0.25,
+                                    color: c.onSurface,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Masukkan nomor WA Anda agar chatbot resmi Sticko dapat mengirimkan stiker audio secara otomatis.',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                    color: c.onSurfaceVariant,
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+
+                Divider(height: 1, thickness: 1, color: line),
+
+                // Form Body
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // 1. Primary Field: Target WhatsApp Number
+                      _buildFieldLabel(
+                        c,
+                        label: 'NOMOR WHATSAPP PENERIMA',
+                        hint: 'Wajib',
+                      ),
+                      const SizedBox(height: 6),
+                      TextField(
+                        key: const Key('bot_target_phone_field'),
+                        controller: _userPhoneController,
+                        keyboardType: TextInputType.phone,
                         style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11.5,
-                          color: isDark ? Colors.grey[400] : Colors.grey[600],
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: c.onSurface,
+                          fontFeatures: _tabularNums,
+                        ),
+                        decoration: _inputDecoration(
+                          c: c,
+                          line: line,
+                          hint: 'Contoh: 081234567890',
+                          icon: Icons.phone_android_rounded,
+                        ),
+                      ),
+
+                      const SizedBox(height: 14),
+
+                      // 2. Optional Server URL + Check Bot button
+                      _buildFieldLabel(
+                        c,
+                        label: 'SERVER BOT',
+                        hint: 'Kosongkan = Otomatis',
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              key: const Key('bot_bridge_url_field'),
+                              controller: _urlController,
+                              keyboardType: TextInputType.url,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: c.onSurface,
+                              ),
+                              decoration: _inputDecoration(
+                                c: c,
+                                line: line,
+                                hint: 'Otomatis (Server Sticko)',
+                                icon: Icons.dns_outlined,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            height: 44,
+                            child: OutlinedButton(
+                              key: const Key('bot_check_status_button'),
+                              onPressed: (_isChecking || _isSending)
+                                  ? null
+                                  : _checkConnection,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: c.onSurface,
+                                backgroundColor: c.surfaceContainerLowest,
+                                side: BorderSide(color: line),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius:
+                                      BorderRadius.circular(_outerRadius),
+                                ),
+                              ),
+                              child: _isChecking
+                                  ? SizedBox(
+                                      width: 15,
+                                      height: 15,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: c.onSurface,
+                                      ),
+                                    )
+                                  : Text(
+                                      'Cek Bot',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 12.5,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ],
+                      ),
+
+                      if (_statusResult != null) ...[
+                        const SizedBox(height: 10),
+                        _buildStatusBanner(c, isDark),
+                      ],
+                    ],
+                  ),
+                ),
+
+                Divider(height: 1, thickness: 1, color: line),
+
+                // Footer Actions
+                Container(
+                  color: c.surfaceContainerLow.withAlpha(isDark ? 90 : 140),
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        height: 44,
+                        child: FilledButton.icon(
+                          key: const Key('bot_submit_send_button'),
+                          onPressed: _isSending ? null : _saveOrSend,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: c.primary,
+                            foregroundColor: c.onPrimary,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius:
+                                  BorderRadius.circular(_outerRadius),
+                            ),
+                          ),
+                          icon: _isSending
+                              ? SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: c.onPrimary,
+                                  ),
+                                )
+                              : Icon(
+                                  hasItems
+                                      ? Icons.send_rounded
+                                      : Icons.check_rounded,
+                                  size: 17,
+                                ),
+                          label: Text(
+                            _isSending
+                                ? 'Memproses & Mengirim via Bot WA...'
+                                : (hasItems
+                                    ? 'Kirim ${widget.itemsToSend!.length} Stiker Bersuara ke WA Saya'
+                                    : 'Simpan Pengaturan Nomor WA'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                              fontFeatures: _tabularNums,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: 40,
+                        child: OutlinedButton.icon(
+                          onPressed: _isSending ? null : _openChatHandshake,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: c.onSurface,
+                            backgroundColor: c.surfaceContainerLowest,
+                            side: BorderSide(color: line),
+                            shape: RoundedRectangleBorder(
+                              borderRadius:
+                                  BorderRadius.circular(_outerRadius),
+                            ),
+                          ),
+                          icon: Icon(
+                            Icons.chat_bubble_outline_rounded,
+                            size: 15,
+                            color: c.onSurfaceVariant,
+                          ),
+                          label: Text(
+                            'Baru pertama kali? Sapa bot di WA (!ping)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
+                              color: c.onSurfaceVariant,
+                            ),
+                          ),
                         ),
                       ),
                     ],
@@ -261,209 +498,119 @@ class _AudioBotBridgeSheetState extends State<AudioBotBridgeSheet> {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-
-            // 1. Primary User Field: Target User WhatsApp Number
-            Text(
-              'NOMOR WHATSAPP PENERIMA (NOMOR ANDA) *',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-                color: isDark ? Colors.white70 : Colors.black87,
-              ),
-            ),
-            const SizedBox(height: 6),
-            TextField(
-              key: const Key('bot_target_phone_field'),
-              controller: _userPhoneController,
-              keyboardType: TextInputType.phone,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: isDark ? Colors.white : Colors.black87,
-              ),
-              decoration: _inputDecoration(
-                hint: 'Contoh: 081234567890',
-                icon: Icons.phone_android_rounded,
-                isDark: isDark,
-              ),
-            ),
-
-            const SizedBox(height: 14),
-
-            // 2. Optional Server URL (auto-resolves to Sticko centralized server when left empty!)
-            Text(
-              'SERVER BOT (KOSONGKAN = OTOMATIS SERVER STICKO)',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 10.5,
-                fontWeight: FontWeight.bold,
-                color: isDark ? Colors.grey[400] : Colors.grey[700],
-              ),
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    key: const Key('bot_bridge_url_field'),
-                    controller: _urlController,
-                    keyboardType: TextInputType.url,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: isDark ? Colors.white : Colors.black87,
-                    ),
-                    decoration: _inputDecoration(
-                      hint: 'Otomatis (Server Terpusat Sticko)',
-                      icon: Icons.cloud_done_rounded,
-                      isDark: isDark,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton(
-                  key: const Key('bot_check_status_button'),
-                  onPressed: (_isChecking || _isSending) ? null : _checkConnection,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF25D366),
-                    side: const BorderSide(color: Color(0xFF25D366)),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  child: _isChecking
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Color(0xFF25D366),
-                          ),
-                        )
-                      : const Text(
-                          'Cek Bot',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
-                        ),
-                ),
-              ],
-            ),
-
-            if (_statusResult != null) ...[
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                decoration: BoxDecoration(
-                  color: (_statusResult!.success && _statusResult!.waConnected
-                          ? const Color(0xFF25D366)
-                          : Colors.orange)
-                      .withAlpha(28),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      _statusResult!.success && _statusResult!.waConnected
-                          ? Icons.check_circle_rounded
-                          : Icons.info_outline_rounded,
-                      size: 16,
-                      color: _statusResult!.success && _statusResult!.waConnected
-                          ? const Color(0xFF25D366)
-                          : Colors.orange,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _statusResult!.message,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: isDark ? Colors.white : Colors.black87,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-
-            const SizedBox(height: 18),
-
-            // Primary Action: Send Audio Stickers via Bot (or Save Config)
-            FilledButton.icon(
-              key: const Key('bot_submit_send_button'),
-              onPressed: _isSending ? null : _saveOrSend,
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFF09A06),
-                foregroundColor: Colors.black,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-              icon: _isSending
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.2,
-                        color: Colors.black,
-                      ),
-                    )
-                  : Icon(
-                      hasItems ? Icons.send_rounded : Icons.save_rounded,
-                      size: 19,
-                    ),
-              label: Text(
-                _isSending
-                    ? 'Memproses & Mengirim via Bot WA...'
-                    : (hasItems
-                        ? 'Kirim ${widget.itemsToSend!.length} Stiker Bersuara ke WA Saya'
-                        : 'Simpan Pengaturan Nomor WA'),
-                style: GoogleFonts.plusJakartaSans(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13.5,
-                ),
-              ),
-            ),
-
-            const SizedBox(height: 8),
-            TextButton.icon(
-              onPressed: _isSending ? null : _openChatHandshake,
-              icon: const Icon(
-                Icons.waving_hand_rounded,
-                size: 16,
-                color: Color(0xFF25D366),
-              ),
-              label: const Text(
-                'Baru Pertama Kali? Sapa Bot di WA Dulu (!ping)',
-                style: TextStyle(
-                  color: Color(0xFF25D366),
-                  fontWeight: FontWeight.w600,
-                  fontSize: 12,
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 
+  Widget _buildFieldLabel(
+    StickoColors c, {
+    required String label,
+    required String hint,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.7,
+              color: c.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Text(
+          hint,
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 11,
+            fontWeight: FontWeight.w500,
+            color: c.outline,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStatusBanner(StickoColors c, bool isDark) {
+    final res = _statusResult!;
+    final isConnected = res.success && res.waConnected;
+
+    final bgColor = isConnected
+        ? c.success.withAlpha(isDark ? 30 : 20)
+        : c.tertiaryFixed;
+    final borderColor = isConnected
+        ? c.success.withAlpha(isDark ? 70 : 55)
+        : c.onTertiaryFixed.withAlpha(40);
+    final iconColor = isConnected ? c.success : c.onTertiaryFixed;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(_outerRadius),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(
+              isConnected
+                  ? Icons.check_circle_rounded
+                  : Icons.info_outline_rounded,
+              size: 16,
+              color: iconColor,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              res.message,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: isConnected ? c.onSurface : c.onTertiaryFixed,
+                height: 1.4,
+                fontFeatures: _tabularNums,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   InputDecoration _inputDecoration({
+    required StickoColors c,
+    required Color line,
     required String hint,
     required IconData icon,
-    required bool isDark,
   }) {
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(_outerRadius),
+      borderSide: BorderSide(color: line),
+    );
     return InputDecoration(
       isDense: true,
       hintText: hint,
-      hintStyle: const TextStyle(fontSize: 12.5, color: Colors.grey),
-      prefixIcon: Icon(icon, size: 18, color: const Color(0xFFF09A06)),
+      hintStyle: GoogleFonts.plusJakartaSans(
+        fontSize: 12.5,
+        color: c.outline,
+      ),
+      prefixIcon: Icon(icon, size: 17, color: c.onSurfaceVariant),
+      prefixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 44),
       filled: true,
-      fillColor: isDark ? const Color(0xFF1E2B32) : const Color(0xFFF2F4F7),
+      fillColor: c.surfaceContainerLow,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide.none,
+      border: border,
+      enabledBorder: border,
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(_outerRadius),
+        borderSide: BorderSide(color: c.primary, width: 1.3),
       ),
     );
   }

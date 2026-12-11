@@ -1,9 +1,40 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:sticker_flutter/services/google_analytics_service.dart';
 import 'package:sticker_flutter/services/sticker_pack_manager.dart';
+import 'package:sticker_flutter/services/sticker_visual_hasher.dart';
 import 'package:sticker_flutter/services/whatsapp_stickers_service.dart';
+
+/// Sensitivity presets for offline visual duplicate detection.
+enum DuplicateScanSensitivity {
+  strict(
+    label: 'Ketat',
+    similarityThreshold: 0.94,
+    pHashRadius: 8,
+  ),
+  balanced(
+    label: 'Seimbang',
+    similarityThreshold: 0.88,
+    pHashRadius: 12,
+  ),
+  relaxed(
+    label: 'Longgar',
+    similarityThreshold: 0.82,
+    pHashRadius: 16,
+  );
+
+  final String label;
+  final double similarityThreshold;
+  final int pHashRadius;
+
+  const DuplicateScanSensitivity({
+    required this.label,
+    required this.similarityThreshold,
+    required this.pHashRadius,
+  });
+}
 
 /// Represents an individual appearance of a duplicate sticker inside a specific pack.
 class DuplicateStickerOccurrence {
@@ -14,6 +45,12 @@ class DuplicateStickerOccurrence {
   final int fileSizeBytes;
   final bool isOriginal;
 
+  /// Visual similarity score against the group's original sticker (0.0 - 1.0).
+  final double similarity;
+
+  /// True if the file shares the exact same SHA-256 bytes as the original sticker.
+  final bool isExactMatch;
+
   const DuplicateStickerOccurrence({
     required this.packIdentifier,
     required this.packName,
@@ -21,7 +58,11 @@ class DuplicateStickerOccurrence {
     required this.filePath,
     required this.fileSizeBytes,
     this.isOriginal = false,
+    this.similarity = 1.0,
+    this.isExactMatch = true,
   });
+
+  int get similarityPercent => (similarity * 100).round().clamp(0, 100);
 
   DuplicateStickerOccurrence copyWith({
     String? packIdentifier,
@@ -30,6 +71,8 @@ class DuplicateStickerOccurrence {
     String? filePath,
     int? fileSizeBytes,
     bool? isOriginal,
+    double? similarity,
+    bool? isExactMatch,
   }) {
     return DuplicateStickerOccurrence(
       packIdentifier: packIdentifier ?? this.packIdentifier,
@@ -38,22 +81,32 @@ class DuplicateStickerOccurrence {
       filePath: filePath ?? this.filePath,
       fileSizeBytes: fileSizeBytes ?? this.fileSizeBytes,
       isOriginal: isOriginal ?? this.isOriginal,
+      similarity: similarity ?? this.similarity,
+      isExactMatch: isExactMatch ?? this.isExactMatch,
     );
   }
 }
 
-/// Represents a group of 2 or more stickers that share the identical image format/bytes.
+/// Represents a group of 2 or more stickers that are exact or visually similar duplicates.
 class DuplicateGroup {
   final String hash;
   final Uint8List? previewBytes;
   final int fileSizeBytes;
   final List<DuplicateStickerOccurrence> occurrences;
 
+  /// True when every sticker in this group is byte-for-byte identical.
+  final bool isExactGroup;
+
+  /// Average visual similarity of duplicate items compared to the original (0.0 - 1.0).
+  final double averageSimilarity;
+
   const DuplicateGroup({
     required this.hash,
     this.previewBytes,
     required this.fileSizeBytes,
     required this.occurrences,
+    this.isExactGroup = true,
+    this.averageSimilarity = 1.0,
   });
 
   /// The number of redundant duplicates beyond the single original/master copy.
@@ -62,8 +115,16 @@ class DuplicateGroup {
   /// Total copies in this group across all packs.
   int get totalCount => occurrences.length;
 
+  /// Rounded percentage of average similarity (0 - 100).
+  int get similarityPercent => (averageSimilarity * 100).round().clamp(0, 100);
+
   /// Space in bytes that can be recovered if all redundant duplicates are removed.
-  int get potentialSavedBytes => fileSizeBytes * duplicateCount;
+  int get potentialSavedBytes {
+    if (occurrences.length <= 1) return 0;
+    return occurrences
+        .skip(1)
+        .fold<int>(0, (sum, item) => sum + item.fileSizeBytes);
+  }
 
   /// Formatted size string (e.g., "78.4 KB").
   String get formattedSize => DuplicateStickersService.formatBytes(fileSizeBytes);
@@ -73,34 +134,134 @@ class DuplicateGroup {
       DuplicateStickersService.formatBytes(potentialSavedBytes);
 }
 
-/// Service that scans, identifies, groups, and manages duplicate stickers across user packs.
+class _StickerFingerprint {
+  final String sha256Hash;
+  final int fileSizeBytes;
+  final StickerVisualSignature? visualSignature;
+
+  const _StickerFingerprint({
+    required this.sha256Hash,
+    required this.fileSizeBytes,
+    required this.visualSignature,
+  });
+}
+
+class _ScannedStickerEntry {
+  final String packIdentifier;
+  final String packName;
+  final StickerItem sticker;
+  final String filePath;
+  final String cacheKey;
+  final _StickerFingerprint fingerprint;
+
+  const _ScannedStickerEntry({
+    required this.packIdentifier,
+    required this.packName,
+    required this.sticker,
+    required this.filePath,
+    required this.cacheKey,
+    required this.fingerprint,
+  });
+}
+
+class _DisjointSet {
+  final List<int> _parent;
+
+  _DisjointSet(int size) : _parent = List<int>.generate(size, (i) => i);
+
+  int find(int x) {
+    while (_parent[x] != x) {
+      _parent[x] = _parent[_parent[x]];
+      x = _parent[x];
+    }
+    return x;
+  }
+
+  void union(int a, int b) {
+    final ra = find(a);
+    final rb = find(b);
+    if (ra == rb) return;
+    // Always keep the lower index as root so original ordering stays deterministic.
+    if (ra < rb) {
+      _parent[rb] = ra;
+    } else {
+      _parent[ra] = rb;
+    }
+  }
+}
+
+/// Top-level batch worker for Isolate.run so visual decoding never blocks the UI thread.
+Map<String, _StickerFingerprint?> _computeFingerprintsBatch(
+  Map<String, String> cacheKeyToPath,
+) {
+  final results = <String, _StickerFingerprint?>{};
+  for (final entry in cacheKeyToPath.entries) {
+    try {
+      final file = File(entry.value);
+      if (!file.existsSync()) {
+        results[entry.key] = null;
+        continue;
+      }
+      final bytes = file.readAsBytesSync();
+      if (bytes.isEmpty) {
+        results[entry.key] = null;
+        continue;
+      }
+      final hash = sha256.convert(bytes).toString();
+      final visual = StickerVisualHasher.computeFromBytes(bytes);
+      results[entry.key] = _StickerFingerprint(
+        sha256Hash: hash,
+        fileSizeBytes: bytes.length,
+        visualSignature: visual,
+      );
+    } catch (_) {
+      results[entry.key] = null;
+    }
+  }
+  return results;
+}
+
+/// Service that scans, identifies, groups, and manages exact & visually similar
+/// duplicate stickers across user packs completely offline.
 class DuplicateStickersService extends ChangeNotifier {
   static final DuplicateStickersService _instance =
       DuplicateStickersService._internal();
   factory DuplicateStickersService() => _instance;
   DuplicateStickersService._internal();
 
+  static const int _isolateBatchThreshold = 6;
+
+  final Map<String, _StickerFingerprint> _fingerprintCache = {};
   List<DuplicateGroup> _duplicateGroups = [];
   bool _isScanning = false;
   DateTime? _lastScanTime;
+  DuplicateScanSensitivity _sensitivity = DuplicateScanSensitivity.balanced;
 
   List<DuplicateGroup> get duplicateGroups =>
       List.unmodifiable(_duplicateGroups);
   bool get isScanning => _isScanning;
   DateTime? get lastScanTime => _lastScanTime;
+  DuplicateScanSensitivity get sensitivity => _sensitivity;
 
   /// Reset state for test isolation.
   @visibleForTesting
   void resetForTesting() {
     _duplicateGroups = [];
+    _fingerprintCache.clear();
     _isScanning = false;
     _lastScanTime = null;
+    _sensitivity = DuplicateScanSensitivity.balanced;
   }
 
-  /// Scans all packs and checks for duplicate stickers with identical format/bytes.
+  /// Scans all packs for exact and visually similar duplicate stickers offline.
   Future<List<DuplicateGroup>> scanDuplicates({
     StickerPackManager? packManager,
+    DuplicateScanSensitivity? sensitivity,
+    bool useIsolate = true,
   }) async {
+    if (sensitivity != null) {
+      _sensitivity = sensitivity;
+    }
     _isScanning = true;
     notifyListeners();
 
@@ -108,9 +269,17 @@ class DuplicateStickersService extends ChangeNotifier {
       final manager = packManager ?? StickerPackManager();
       final packs = manager.packs;
 
-      final Map<String, List<DuplicateStickerOccurrence>> groupedMap = {};
-      final Map<String, Uint8List> previewBytesMap = {};
-      final Map<String, int> fileSizesMap = {};
+      // 1. Collect all existing sticker files and determine which need fingerprinting.
+      final pendingMeta =
+          <({
+            String packId,
+            String packName,
+            StickerItem sticker,
+            String filePath,
+            String cacheKey,
+          })>[];
+      final uncachedToCompute = <String, String>{};
+      final activeCacheKeys = <String>{};
 
       for (final pack in packs) {
         for (final sticker in pack.stickers) {
@@ -122,52 +291,204 @@ class DuplicateStickersService extends ChangeNotifier {
           if (!file.existsSync()) continue;
 
           try {
-            final bytes = file.readAsBytesSync();
-            if (bytes.isEmpty) continue;
+            final stat = file.statSync();
+            if (stat.size <= 0) continue;
 
-            final hash = sha256.convert(bytes).toString();
+            final cacheKey =
+                '$filePath|${stat.size}|${stat.modified.millisecondsSinceEpoch}';
+            activeCacheKeys.add(cacheKey);
 
-            previewBytesMap.putIfAbsent(hash, () => bytes);
-            fileSizesMap.putIfAbsent(hash, () => bytes.length);
-
-            final occurrence = DuplicateStickerOccurrence(
-              packIdentifier: pack.identifier,
+            pendingMeta.add((
+              packId: pack.identifier,
               packName: pack.name,
               sticker: sticker,
               filePath: filePath,
-              fileSizeBytes: bytes.length,
-            );
+              cacheKey: cacheKey,
+            ));
 
-            groupedMap.putIfAbsent(hash, () => []).add(occurrence);
+            if (!_fingerprintCache.containsKey(cacheKey)) {
+              uncachedToCompute[cacheKey] = filePath;
+            }
           } catch (e) {
-            debugPrint('Error reading sticker file $filePath: $e');
+            debugPrint('Error reading sticker stat $filePath: $e');
           }
         }
       }
 
-      // Filter only groups with 2 or more occurrences (actual duplicates)
-      final List<DuplicateGroup> results = [];
-      for (final entry in groupedMap.entries) {
-        if (entry.value.length >= 2) {
-          // Designate first occurrence as master/original, others as duplicates
-          final markedOccurrences = <DuplicateStickerOccurrence>[];
-          for (int i = 0; i < entry.value.length; i++) {
-            markedOccurrences.add(
-              entry.value[i].copyWith(isOriginal: i == 0),
-            );
-          }
+      // Prune stale cache entries from deleted/modified files.
+      _fingerprintCache.removeWhere((k, _) => !activeCacheKeys.contains(k));
 
-          results.add(DuplicateGroup(
-            hash: entry.key,
-            previewBytes: previewBytesMap[entry.key],
-            fileSizeBytes: fileSizesMap[entry.key] ?? 0,
-            occurrences: markedOccurrences,
-          ));
+      // 2. Compute missing fingerprints (offload to background Isolate for larger batches).
+      if (uncachedToCompute.isNotEmpty) {
+        final computed = (useIsolate &&
+                uncachedToCompute.length >= _isolateBatchThreshold)
+            ? await Isolate.run(
+                () => _computeFingerprintsBatch(uncachedToCompute),
+              )
+            : _computeFingerprintsBatch(uncachedToCompute);
+
+        for (final entry in computed.entries) {
+          if (entry.value != null) {
+            _fingerprintCache[entry.key] = entry.value!;
+          }
         }
       }
 
-      // Sort so highest space savings come first
-      results.sort((a, b) => b.potentialSavedBytes.compareTo(a.potentialSavedBytes));
+      final scannedEntries = <_ScannedStickerEntry>[];
+      for (final meta in pendingMeta) {
+        final fp = _fingerprintCache[meta.cacheKey];
+        if (fp == null) continue;
+        scannedEntries.add(
+          _ScannedStickerEntry(
+            packIdentifier: meta.packId,
+            packName: meta.packName,
+            sticker: meta.sticker,
+            filePath: meta.filePath,
+            cacheKey: meta.cacheKey,
+            fingerprint: fp,
+          ),
+        );
+      }
+
+      // 3. Stage 1: Group exact SHA-256 matches first.
+      final exactBuckets = <String, List<int>>{};
+      final repShaList = <String>[];
+      final repSignatureList = <StickerVisualSignature?>[];
+
+      for (int i = 0; i < scannedEntries.length; i++) {
+        final sha = scannedEntries[i].fingerprint.sha256Hash;
+        final bucket = exactBuckets[sha];
+        if (bucket == null) {
+          exactBuckets[sha] = [i];
+          repShaList.add(sha);
+          repSignatureList.add(scannedEntries[i].fingerprint.visualSignature);
+        } else {
+          bucket.add(i);
+        }
+      }
+
+      // 4. Stage 2: Visual similarity clustering across unique representatives via BK-Tree + Union-Find.
+      final repCount = repShaList.length;
+      final dsu = _DisjointSet(repCount);
+      final bkTree = PhashBkTree();
+      final lowVarianceIndices = <int>[];
+
+      for (int i = 0; i < repCount; i++) {
+        final sig = repSignatureList[i];
+        if (sig == null) continue;
+
+        final candidates = sig.isLowVariance
+            ? lowVarianceIndices
+            : bkTree.search(sig.primaryPHash, _sensitivity.pHashRadius);
+
+        for (final j in candidates) {
+          final otherSig = repSignatureList[j];
+          if (otherSig == null) continue;
+          final sim = StickerVisualHasher.compareSignatures(sig, otherSig);
+          if (sim >= _sensitivity.similarityThreshold) {
+            dsu.union(j, i);
+          }
+        }
+
+        if (sig.isLowVariance) {
+          lowVarianceIndices.add(i);
+        } else {
+          bkTree.insert(sig.primaryPHash, i);
+        }
+      }
+
+      // 5. Merge connected representative buckets into final DuplicateGroups.
+      final clusters = <int, List<int>>{};
+      for (int r = 0; r < repCount; r++) {
+        final root = dsu.find(r);
+        final entryIndices = exactBuckets[repShaList[r]]!;
+        clusters.putIfAbsent(root, () => []).addAll(entryIndices);
+      }
+
+      final results = <DuplicateGroup>[];
+      for (final memberIndices in clusters.values) {
+        if (memberIndices.length < 2) continue;
+        memberIndices.sort();
+
+        final originalEntry = scannedEntries[memberIndices.first];
+        final originalSha = originalEntry.fingerprint.sha256Hash;
+        final originalSig = originalEntry.fingerprint.visualSignature;
+
+        final occurrences = <DuplicateStickerOccurrence>[];
+        bool allExact = true;
+        double duplicateSimSum = 0.0;
+
+        for (int idx = 0; idx < memberIndices.length; idx++) {
+          final entry = scannedEntries[memberIndices[idx]];
+          final isOriginal = idx == 0;
+          final isExact =
+              isOriginal || entry.fingerprint.sha256Hash == originalSha;
+
+          double sim = 1.0;
+          if (!isExact) {
+            allExact = false;
+            final otherSig = entry.fingerprint.visualSignature;
+            if (originalSig != null && otherSig != null) {
+              sim = StickerVisualHasher.compareSignatures(
+                originalSig,
+                otherSig,
+              );
+              // Keep transitive cluster members above threshold floor for display clarity.
+              if (sim < _sensitivity.similarityThreshold) {
+                sim = _sensitivity.similarityThreshold;
+              }
+            } else {
+              sim = _sensitivity.similarityThreshold;
+            }
+          }
+
+          if (!isOriginal) {
+            duplicateSimSum += sim;
+          }
+
+          occurrences.add(
+            DuplicateStickerOccurrence(
+              packIdentifier: entry.packIdentifier,
+              packName: entry.packName,
+              sticker: entry.sticker,
+              filePath: entry.filePath,
+              fileSizeBytes: entry.fingerprint.fileSizeBytes,
+              isOriginal: isOriginal,
+              similarity: sim,
+              isExactMatch: isExact,
+            ),
+          );
+        }
+
+        Uint8List? previewBytes;
+        try {
+          previewBytes = File(originalEntry.filePath).readAsBytesSync();
+        } catch (_) {
+          previewBytes = null;
+        }
+
+        final avgSim = occurrences.length > 1
+            ? (duplicateSimSum / (occurrences.length - 1)).clamp(0.0, 1.0)
+            : 1.0;
+
+        results.add(
+          DuplicateGroup(
+            hash: originalSha,
+            previewBytes: previewBytes,
+            fileSizeBytes: originalEntry.fingerprint.fileSizeBytes,
+            occurrences: occurrences,
+            isExactGroup: allExact,
+            averageSimilarity: avgSim,
+          ),
+        );
+      }
+
+      // Sort exact duplicates and highest space savings first.
+      results.sort((a, b) {
+        final bySavings = b.potentialSavedBytes.compareTo(a.potentialSavedBytes);
+        if (bySavings != 0) return bySavings;
+        return b.averageSimilarity.compareTo(a.averageSimilarity);
+      });
 
       _duplicateGroups = results;
       _lastScanTime = DateTime.now();
@@ -195,7 +516,6 @@ class DuplicateStickersService extends ChangeNotifier {
         packIdentifier: occurrence.packIdentifier,
         fileName: occurrence.sticker.imageFileName,
       );
-      // Automatically refresh duplicate detection
       await scanDuplicates(packManager: manager);
       return true;
     } catch (e) {
@@ -219,7 +539,6 @@ class DuplicateStickersService extends ChangeNotifier {
         newImageBytes: newImageBytes,
         newEmojis: newEmojis,
       );
-      // Automatically refresh duplicate detection
       await scanDuplicates(packManager: manager);
       return updated;
     } catch (e) {
@@ -239,7 +558,6 @@ class DuplicateStickersService extends ChangeNotifier {
     int cleanedCount = 0;
 
     for (final group in _duplicateGroups) {
-      // Keep the first item as original, delete occurrences 1..n
       final redundantItems = group.occurrences.skip(1).toList();
       for (final item in redundantItems) {
         final pack = manager.getPack(item.packIdentifier);
@@ -248,7 +566,6 @@ class DuplicateStickersService extends ChangeNotifier {
         }
 
         if (preserveThreeStickersRule && pack.stickers.length <= 3) {
-          // Do not violate WhatsApp minimum 3 stickers limit
           continue;
         }
 
@@ -259,7 +576,9 @@ class DuplicateStickersService extends ChangeNotifier {
           );
           cleanedCount++;
         } catch (e) {
-          debugPrint('Error in autoClean for sticker ${item.sticker.imageFileName}: $e');
+          debugPrint(
+            'Error in autoClean for sticker ${item.sticker.imageFileName}: $e',
+          );
         }
       }
     }

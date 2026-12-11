@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Seamless dark-surface handoff matching StickoColors.dark.surface (#111315) -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <color android:color="#FF111315" />
+    </item>
+</layer-list>

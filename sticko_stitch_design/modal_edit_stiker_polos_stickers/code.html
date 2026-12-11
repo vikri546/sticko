@@ -1,0 +1,350 @@
+<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"><meta content="mobile_tab" name="shell-type"><title>Modal Edit Stiker - Polos Stickers</title><link href="https://fonts.googleapis.com" rel="preconnect"><link crossorigin href="https://fonts.gstatic.com" rel="preconnect"><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&amp;display=swap" rel="stylesheet"><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"><style data-stitch-css-vh="e0ce1132d3406fca===@layer base{html,body{width:100vw;margin:0;padding:0;background-color:#f8f9fa;}body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent;min-height:max(884px,100dvh);}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}}::-webkit-scrollbar{display:none;}">@layer base{html,body{width:100vw;margin:0;padding:0;background-color:#f8f9fa;}body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent;min-height:max(884px,884px);}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { colors: { "outline": "#76777b", "primary-fixed": "#e3e2e6", "on-surface-variant": "#46464b", "on-tertiary-fixed": "#201b13", "on-secondary-fixed": "#001d32", "outline-variant": "#c7c6cb", "surface": "#f8f9fa", "on-primary-fixed": "#1b1b1f", "on-secondary-fixed-variant": "#2f4960", "tertiary-container": "#201b13", "surface-container-lowest": "#ffffff", "on-tertiary-container": "#8b8278", "background": "#f8f9fa", "surface-container-highest": "#e1e3e4", "inverse-primary": "#c7c6ca", "tertiary-fixed": "#ece1d5", "secondary-fixed-dim": "#afc9e5", "secondary-fixed": "#cde5ff", "on-primary-fixed-variant": "#46464a", "surface-dim": "#d9dadb", "tertiary": "#000000", "error-container": "#ffdad6", "error": "#ba1a1a", "surface-container-low": "#f3f4f5", "on-secondary-container": "#4c657e", "inverse-surface": "#2e3132", "primary": "#000000", "surface-container": "#edeeef", "on-error-container": "#93000a", "on-primary-container": "#848387", "primary-fixed-dim": "#c7c6ca", "tertiary-fixed-dim": "#cfc5b9", "on-secondary": "#ffffff", "on-error": "#ffffff", "secondary-container": "#c8e2ff", "surface-container-high": "#e7e8e9", "surface-tint": "#5e5e62", "on-surface": "#191c1d", "surface-variant": "#e1e3e4", "on-background": "#191c1d", "primary-container": "#1b1b1f", "inverse-on-surface": "#f0f1f2", "secondary": "#476179", "surface-bright": "#f8f9fa", "on-tertiary": "#ffffff", "on-tertiary-fixed-variant": "#4c463d", "on-primary": "#ffffff" }, borderRadius: { "DEFAULT": "0.25rem", "lg": "0.5rem", "xl": "0.75rem", "full": "9999px" }, spacing: { "space-xl": "2rem", "gutter": "0.75rem", "space-lg": "1.5rem", "margin": "1.25rem", "margin-lg": "1.5rem", "gutter-sm": "0.5rem", "space-xs": "0.25rem", "space-md": "1rem", "space-sm": "0.5rem" }, fontFamily: { "body-md": ["Plus Jakarta Sans"], "headline-sm": ["Plus Jakarta Sans"], "label-md": ["Plus Jakarta Sans"], "display-lg": ["Plus Jakarta Sans"], "display-lg-mobile": ["Plus Jakarta Sans"], "label-sm": ["Plus Jakarta Sans"], "body-sm": ["Plus Jakarta Sans"], "label-lg": ["Plus Jakarta Sans"], "headline-md": ["Plus Jakarta Sans"], "body-lg": ["Plus Jakarta Sans"], "headline-lg": ["Plus Jakarta Sans"] }, fontSize: { "body-md": ["14px", { "lineHeight": "22px", "letterSpacing": "0em", "fontWeight": "400" }], "headline-sm": ["16px", { "lineHeight": "24px", "letterSpacing": "-0.01em", "fontWeight": "600" }], "label-md": ["12px", { "lineHeight": "16px", "letterSpacing": "0.02em", "fontWeight": "600" }], "display-lg": ["36px", { "lineHeight": "44px", "letterSpacing": "-0.03em", "fontWeight": "700" }], "display-lg-mobile": ["28px", { "lineHeight": "36px", "letterSpacing": "-0.02em", "fontWeight": "700" }], "label-sm": ["10px", { "lineHeight": "14px", "letterSpacing": "0.04em", "fontWeight": "700" }], "body-sm": ["12px", { "lineHeight": "18px", "letterSpacing": "0.01em", "fontWeight": "400" }], "label-lg": ["14px", { "lineHeight": "20px", "letterSpacing": "0.01em", "fontWeight": "600" }], "headline-md": ["20px", { "lineHeight": "28px", "letterSpacing": "-0.015em", "fontWeight": "600" }], "body-lg": ["16px", { "lineHeight": "26px", "letterSpacing": "-0.005em", "fontWeight": "400" }], "headline-lg": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.02em", "fontWeight": "600" }] } } } };</script></head><body class="bg-surface font-body-md text-on-surface antialiased flex flex-col min-h-[884px] selection:bg-secondary-fixed" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+<!-- Dimmed Background Layer (Kelola Isi Paket Context) -->
+<main aria-hidden="true" class="flex flex-col relative w-full bg-surface min-h-[884px] pt-safe pb-40 pointer-events-none select-none" data-stitch-vh="min-h-[884px]===min-h-screen">
+  <div class="flex flex-col w-full">
+    <header class="px-margin pt-space-sm pb-space-md flex items-center justify-between">
+      <h1 class="font-headline-sm text-headline-sm text-on-surface">Isi Paket Stiker</h1>
+      <span class="material-symbols-outlined text-[20px] text-on-surface-variant">delete</span>
+    </header>
+    <section class="px-margin mb-space-md">
+      <div class="bg-surface-container-lowest rounded-xl p-space-md shadow-sm flex items-start gap-space-md">
+        <div class="w-16 h-16 rounded-lg bg-surface-container-low shrink-0"></div>
+        <div class="flex-1 min-w-0">
+          <h2 class="font-headline-sm text-headline-sm text-on-surface truncate">Ekspresi Harian</h2>
+          <p class="font-body-sm text-body-sm text-on-surface">oleh Alya Kartika</p>
+          <div class="mt-2.5 w-full h-1.5 rounded-full bg-surface-container"><div class="h-full bg-primary rounded-full" style="width: 10%;"></div></div>
+        </div>
+      </div>
+    </section>
+    <section class="px-margin mb-space-md">
+      <div class="grid grid-cols-4 gap-gutter-sm">
+        <div class="aspect-square rounded-xl bg-surface-container-low"></div>
+        <div class="aspect-square rounded-xl bg-surface-container-lowest"></div>
+        <div class="aspect-square rounded-xl bg-surface-container-lowest"></div>
+        <div class="aspect-square rounded-xl bg-surface-container-lowest"></div>
+        <div class="aspect-square rounded-xl bg-surface-container-low/60"></div>
+        <div class="aspect-square rounded-xl bg-surface-container-low/60"></div>
+        <div class="aspect-square rounded-xl bg-surface-container-low/60"></div>
+        <div class="aspect-square rounded-xl bg-surface-container-low/60"></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- Centered Backdrop & Modal (Autofocused) -->
+<div class="fixed inset-0 z-50 bg-inverse-surface/40 backdrop-blur-sm flex items-center justify-center px-margin" role="dialog" aria-modal="true" aria-labelledby="modalEditTitle">
+  <div class="w-full max-w-[342px] bg-surface-container-lowest rounded-3xl p-5 shadow-2xl border border-outline-variant/20 flex flex-col gap-4">
+    <!-- Modal Header -->
+    <div class="flex items-center justify-between">
+      <h2 id="modalEditTitle" class="font-headline-sm text-headline-sm text-on-surface">Edit Stiker</h2>
+      <a href="../b45c0e3c4b7a4599a72ee48093356e16/index.html" aria-label="Tutup modal" class="w-8 h-8 rounded-full bg-surface-container-low flex items-center justify-center text-on-surface-variant hover:text-on-surface active:scale-95 transition-all">
+        <span class="material-symbols-outlined text-[18px]">close</span>
+      </a>
+    </div>
+
+    <!-- Sticker Canvas Preview -->
+    <div class="w-full py-4 rounded-2xl bg-surface-container-low border border-outline-variant/30 flex items-center justify-center relative">
+      <div id="stickerPreviewBox" class="w-32 h-32 rounded-2xl bg-surface-container-lowest border border-outline-variant/40 shadow-sm flex items-center justify-center p-3 relative overflow-hidden transition-all">
+        <img id="stickerPreviewImg" class="max-w-full max-h-full object-contain select-none transition-all duration-200" alt="Pratinjau stiker yang sedang diedit" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBnx8Fy_Alp7JyUcAEdGBGfGIeaU6sxqljYdAuPgveKPbep452RYhJx1rWG1eooKrSgxAZxPcajIsNZMvGvsGa_Ydb5uvY2PxvqIYesbNdIFoRqa8GSdpY1s2NOAX3ZM8zLA4CxxAwA8QiXpbitgtMHy-ma1_RiYzItKe1mlo2Df-jgxkxE1TYycoQf-9m8EEy2E1ClZii2aIbydkoJ3-ZXumUclWyKdLOYZuhNTVJi">
+        <div id="stickerTextOverlays" class="absolute inset-x-1.5 bottom-1.5 flex flex-col items-center gap-0.5 pointer-events-none"></div>
+      </div>
+    </div>
+
+    <!-- Quick Edit Tools -->
+    <div class="grid grid-cols-4 gap-2">
+      <button id="cropModeBtn" type="button" onclick="cycleCropMode()" class="edit-tool flex flex-col items-center justify-center gap-1 py-2 rounded-xl bg-surface-container-low border border-outline-variant/30 text-on-surface-variant hover:text-on-surface active:scale-95 transition-all">
+        <span id="cropModeIcon" class="material-symbols-outlined text-[18px]">fit_screen</span>
+        <span id="cropModeLabel" class="text-[11px] font-semibold">Fit</span>
+      </button>
+      <button type="button" onclick="rotateSticker()" class="edit-tool flex flex-col items-center justify-center gap-1 py-2 rounded-xl bg-surface-container-low border border-outline-variant/30 text-on-surface-variant hover:text-on-surface active:scale-95 transition-all">
+        <span class="material-symbols-outlined text-[18px]">rotate_right</span>
+        <span class="text-[11px] font-semibold">Putar</span>
+      </button>
+      <button type="button" onclick="toggleMirror(this)" class="edit-tool flex flex-col items-center justify-center gap-1 py-2 rounded-xl bg-surface-container-low border border-outline-variant/30 text-on-surface-variant hover:text-on-surface active:scale-95 transition-all">
+        <span class="material-symbols-outlined text-[18px]">flip</span>
+        <span class="text-[11px] font-semibold">Mirror</span>
+      </button>
+      <button type="button" onclick="resetStickerEdit()" class="edit-tool flex flex-col items-center justify-center gap-1 py-2 rounded-xl bg-surface-container-low border border-outline-variant/30 text-on-surface-variant hover:text-on-surface active:scale-95 transition-all">
+        <span class="material-symbols-outlined text-[18px]">restart_alt</span>
+        <span class="text-[11px] font-semibold">Reset</span>
+      </button>
+    </div>
+
+    <!-- Autofocused Text Input & Dynamic Additional Text Containers -->
+    <div class="flex flex-col gap-2">
+      <div class="flex items-center justify-between">
+        <label for="stickerCaptionInput" class="text-xs font-semibold text-on-surface">Teks pada Stiker</label>
+        <button type="button" aria-label="Tambah teks stiker lainnya" onclick="addStickerTextField()" class="w-7 h-7 rounded-lg bg-transparent shadow-none text-on-surface-variant hover:text-on-surface flex items-center justify-center active:scale-95 transition-all">
+          <span class="material-symbols-outlined text-[18px]">add</span>
+        </button>
+      </div>
+      <div id="stickerTextFields" class="flex flex-col gap-2">
+        <div class="sticker-text-row flex items-center gap-1.5">
+          <input id="stickerCaptionInput" autofocus oninput="syncStickerOverlays()" type="text" placeholder="Ketik teks di dalam gambar... (opsional)" class="sticker-text-input w-full h-10 px-3.5 rounded-xl bg-surface-container-low border border-outline-variant/40 text-xs text-on-surface placeholder:text-outline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary transition-colors">
+        </div>
+      </div>
+    </div>
+
+    <!-- Category Hashtags & Custom Tag -->
+    <div class="flex flex-col gap-2">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-semibold text-on-surface">Tagar Kategori</span>
+        <button type="button" onclick="toggleCustomTagInput()" class="inline-flex items-center gap-0.5 text-[11px] font-semibold text-on-surface-variant hover:text-on-surface bg-transparent shadow-none active:scale-95 transition-all">
+          <span class="material-symbols-outlined text-[15px]">add</span>
+          <span>Custom</span>
+        </button>
+      </div>
+      <div id="categoryTagsList" class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-on-surface text-surface border border-on-surface transition-all active:scale-95">#Ekspresi</button>
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant/30 hover:text-on-surface transition-all active:scale-95">#Populer</button>
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant/30 hover:text-on-surface transition-all active:scale-95">#Anime</button>
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant/30 hover:text-on-surface transition-all active:scale-95">#Kucing</button>
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant/30 hover:text-on-surface transition-all active:scale-95">#Hitam</button>
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant/30 hover:text-on-surface transition-all active:scale-95">#Kartun</button>
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant/30 hover:text-on-surface transition-all active:scale-95">#Absurd</button>
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant/30 hover:text-on-surface transition-all active:scale-95">#Timpa</button>
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant/30 hover:text-on-surface transition-all active:scale-95">#Global</button>
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant/30 hover:text-on-surface transition-all active:scale-95">#Tipografi</button>
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant/30 hover:text-on-surface transition-all active:scale-95">#Sketsa</button>
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant/30 hover:text-on-surface transition-all active:scale-95">#Hewan</button>
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant/30 hover:text-on-surface transition-all active:scale-95">#Santai</button>
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant/30 hover:text-on-surface transition-all active:scale-95">#Kerja</button>
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant/30 hover:text-on-surface transition-all active:scale-95">#Tanaman</button>
+        <button type="button" onclick="toggleCategoryTag(this)" class="cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container-low text-on-surface-variant border border-outline-variant/30 hover:text-on-surface transition-all active:scale-95">#Romantis</button>
+      </div>
+      <div id="customTagRow" class="hidden flex items-center gap-1.5">
+        <input id="customTagInput" type="text" onkeydown="if(event.key===&#39;Enter&#39;){event.preventDefault();addCustomCategoryTag();}" placeholder="Tambah tagar custom (mis. #Mager)..." class="flex-1 h-9 px-3 rounded-xl bg-surface-container-low border border-outline-variant/40 text-xs text-on-surface placeholder:text-outline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary transition-colors">
+        <button type="button" onclick="addCustomCategoryTag()" class="h-9 px-3 rounded-xl bg-on-surface text-surface text-xs font-semibold shrink-0 active:scale-95 transition-all">Tambah</button>
+      </div>
+    </div>
+
+    <!-- Toggleable Sticker Info Note -->
+    <div id="stickerInfoNote" class="hidden px-3 py-2 rounded-xl bg-surface-container-low border border-outline-variant/30 text-[11px] text-on-surface-variant flex items-center gap-2">
+      <span class="material-symbols-outlined text-[16px] text-secondary shrink-0">info</span>
+      <span>Format WebP 512×512 px • Ukuran 42 KB • Siap untuk WhatsApp &amp; Telegram.</span>
+    </div>
+
+    <!-- Modal Actions -->
+    <div class="flex items-center gap-2.5 pt-1">
+      <button type="button" aria-label="Hapus stiker" onclick="window.location.href=&#39;../b45c0e3c4b7a4599a72ee48093356e16/index.html&#39;" class="w-11 h-11 rounded-xl border border-outline-variant/40 bg-surface-container-lowest text-error hover:bg-error-container/40 flex items-center justify-center shrink-0 active:scale-95 transition-all">
+        <span class="material-symbols-outlined text-[20px]">delete</span>
+      </button>
+      <button type="button" aria-label="Informasi stiker" onclick="document.getElementById(&#39;stickerInfoNote&#39;).classList.toggle(&#39;hidden&#39;)" class="w-11 h-11 rounded-xl border border-outline-variant/40 bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low flex items-center justify-center shrink-0 active:scale-95 transition-all">
+        <span class="material-symbols-outlined text-[20px]">info</span>
+      </button>
+      <button type="button" onclick="saveStickerEdit(this)" class="flex-1 h-11 rounded-xl bg-primary text-on-primary text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm hover:opacity-95 active:scale-95 transition-all">
+        <span>Simpan Perubahan</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+  let currentRotation = 0;
+  let isMirrored = false;
+  let currentCropIndex = 0;
+
+  const cropModes = [
+    {
+      label: 'Fit',
+      icon: 'fit_screen',
+      boxClass: 'w-32 h-32 rounded-2xl bg-surface-container-lowest border border-outline-variant/40 shadow-sm flex items-center justify-center p-3 relative overflow-hidden transition-all',
+      imgClass: 'max-w-full max-h-full object-contain select-none transition-all duration-200',
+      scale: 1
+    },
+    {
+      label: 'Penuh',
+      icon: 'aspect_ratio',
+      boxClass: 'w-32 h-32 rounded-2xl bg-surface-container-lowest border border-outline-variant/40 shadow-sm flex items-center justify-center p-0 relative overflow-hidden transition-all',
+      imgClass: 'w-full h-full object-cover select-none transition-all duration-200',
+      scale: 1
+    },
+    {
+      label: 'Bulat',
+      icon: 'radio_button_unchecked',
+      boxClass: 'w-32 h-32 rounded-full bg-surface-container-lowest border border-outline-variant/40 shadow-sm flex items-center justify-center p-0 relative overflow-hidden transition-all',
+      imgClass: 'w-full h-full object-cover select-none transition-all duration-200',
+      scale: 1
+    },
+    {
+      label: 'Zoom',
+      icon: 'zoom_in',
+      boxClass: 'w-32 h-32 rounded-2xl bg-surface-container-lowest border border-outline-variant/40 shadow-sm flex items-center justify-center p-1 relative overflow-hidden transition-all',
+      imgClass: 'max-w-full max-h-full object-contain select-none transition-all duration-200',
+      scale: 1.3
+    }
+  ];
+
+  function applyStickerTransform() {
+    const img = document.getElementById('stickerPreviewImg');
+    const mode = cropModes[currentCropIndex];
+    if (img) {
+      img.style.transform = `rotate(${currentRotation}deg) scaleX(${isMirrored ? -1 : 1}) scale(${mode.scale})`;
+    }
+  }
+
+  function applyCropMode() {
+    const mode = cropModes[currentCropIndex];
+    const box = document.getElementById('stickerPreviewBox');
+    const img = document.getElementById('stickerPreviewImg');
+    const icon = document.getElementById('cropModeIcon');
+    const label = document.getElementById('cropModeLabel');
+    const btn = document.getElementById('cropModeBtn');
+
+    if (box) box.className = mode.boxClass;
+    if (img) img.className = mode.imgClass;
+    if (icon) icon.textContent = mode.icon;
+    if (label) label.textContent = mode.label;
+
+    if (btn) {
+      if (currentCropIndex === 0) {
+        btn.classList.remove('bg-on-surface', 'text-surface', 'border-on-surface');
+        btn.classList.add('bg-surface-container-low', 'text-on-surface-variant', 'border-outline-variant/30');
+      } else {
+        btn.classList.remove('bg-surface-container-low', 'text-on-surface-variant', 'border-outline-variant/30');
+        btn.classList.add('bg-on-surface', 'text-surface', 'border-on-surface');
+      }
+    }
+
+    applyStickerTransform();
+  }
+
+  function cycleCropMode() {
+    currentCropIndex = (currentCropIndex + 1) % cropModes.length;
+    applyCropMode();
+  }
+
+  function toggleTool(btn) {
+    const active = btn.classList.contains('bg-on-surface');
+    if (active) {
+      btn.classList.remove('bg-on-surface', 'text-surface', 'border-on-surface');
+      btn.classList.add('bg-surface-container-low', 'text-on-surface-variant', 'border-outline-variant/30');
+    } else {
+      btn.classList.remove('bg-surface-container-low', 'text-on-surface-variant', 'border-outline-variant/30');
+      btn.classList.add('bg-on-surface', 'text-surface', 'border-on-surface');
+    }
+  }
+
+  function toggleMirror(btn) {
+    toggleTool(btn);
+    isMirrored = !isMirrored;
+    applyStickerTransform();
+  }
+
+  function rotateSticker() {
+    currentRotation = (currentRotation + 90) % 360;
+    applyStickerTransform();
+  }
+
+  function syncStickerOverlays() {
+    const container = document.getElementById('stickerTextOverlays');
+    if (container) container.innerHTML = '';
+  }
+
+  function addStickerTextField() {
+    const list = document.getElementById('stickerTextFields');
+    if (!list) return;
+    const row = document.createElement('div');
+    row.className = 'sticker-text-row flex items-center gap-1.5';
+    row.innerHTML = `
+      <input oninput="syncStickerOverlays()" type="text" placeholder="Ketik teks tambahan..." class="sticker-text-input flex-1 h-10 px-3.5 rounded-xl bg-surface-container-low border border-outline-variant/40 text-xs text-on-surface placeholder:text-outline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary transition-colors">
+      <button type="button" aria-label="Hapus kolom teks" onclick="this.parentElement.remove(); syncStickerOverlays();" class="w-10 h-10 rounded-xl bg-surface-container-low border border-outline-variant/40 text-on-surface-variant hover:text-error flex items-center justify-center shrink-0 active:scale-95 transition-all">
+        <span class="material-symbols-outlined text-[16px]">close</span>
+      </button>
+    `;
+    list.appendChild(row);
+    const input = row.querySelector('input');
+    if (input) input.focus();
+  }
+
+  function toggleCategoryTag(btn) {
+    const active = btn.classList.contains('bg-on-surface');
+    if (active) {
+      btn.classList.remove('bg-on-surface', 'text-surface', 'border-on-surface');
+      btn.classList.add('bg-surface-container-low', 'text-on-surface-variant', 'border-outline-variant/30');
+    } else {
+      btn.classList.remove('bg-surface-container-low', 'text-on-surface-variant', 'border-outline-variant/30');
+      btn.classList.add('bg-on-surface', 'text-surface', 'border-on-surface');
+    }
+  }
+
+  function toggleCustomTagInput() {
+    const row = document.getElementById('customTagRow');
+    const input = document.getElementById('customTagInput');
+    if (!row) return;
+    row.classList.toggle('hidden');
+    if (!row.classList.contains('hidden') && input) {
+      input.focus();
+    }
+  }
+
+  function addCustomCategoryTag() {
+    const input = document.getElementById('customTagInput');
+    const list = document.getElementById('categoryTagsList');
+    if (!input || !list) return;
+    let val = input.value.trim().replace(/^#+/, '');
+    if (!val) return;
+    const tagText = '#' + val;
+    const existing = Array.from(list.querySelectorAll('.cat-tag')).find(
+      el => el.textContent.toLowerCase() === tagText.toLowerCase()
+    );
+    if (existing) {
+      if (!existing.classList.contains('bg-on-surface')) toggleCategoryTag(existing);
+      existing.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    } else {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('onclick', 'toggleCategoryTag(this)');
+      btn.className = 'cat-tag custom-cat-tag shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-on-surface text-surface border border-on-surface transition-all active:scale-95';
+      btn.textContent = tagText;
+      list.prepend(btn);
+      list.scrollTo({ left: 0, behavior: 'smooth' });
+    }
+    input.value = '';
+    const row = document.getElementById('customTagRow');
+    if (row) row.classList.add('hidden');
+  }
+
+  function resetStickerEdit() {
+    currentRotation = 0;
+    isMirrored = false;
+    currentCropIndex = 0;
+    applyCropMode();
+    const list = document.getElementById('stickerTextFields');
+    if (list) {
+      list.innerHTML = `
+        <div class="sticker-text-row flex items-center gap-1.5">
+          <input id="stickerCaptionInput" oninput="syncStickerOverlays()" type="text" placeholder="Ketik teks di dalam gambar... (opsional)" class="sticker-text-input w-full h-10 px-3.5 rounded-xl bg-surface-container-low border border-outline-variant/40 text-xs text-on-surface placeholder:text-outline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary transition-colors">
+        </div>
+      `;
+    }
+    syncStickerOverlays();
+    document.querySelectorAll('.edit-tool').forEach(btn => {
+      btn.classList.remove('bg-on-surface', 'text-surface', 'border-on-surface');
+      btn.classList.add('bg-surface-container-low', 'text-on-surface-variant', 'border-outline-variant/30');
+    });
+    document.querySelectorAll('.custom-cat-tag').forEach(el => el.remove());
+    document.querySelectorAll('.cat-tag').forEach((btn, idx) => {
+      if (idx === 0) {
+        btn.classList.remove('bg-surface-container-low', 'text-on-surface-variant', 'border-outline-variant/30');
+        btn.classList.add('bg-on-surface', 'text-surface', 'border-on-surface');
+      } else {
+        btn.classList.remove('bg-on-surface', 'text-surface', 'border-on-surface');
+        btn.classList.add('bg-surface-container-low', 'text-on-surface-variant', 'border-outline-variant/30');
+      }
+    });
+    const customRow = document.getElementById('customTagRow');
+    if (customRow) customRow.classList.add('hidden');
+  }
+
+  function saveStickerEdit(btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="material-symbols-outlined text-[18px] animate-spin">progress_activity</span><span>Menyimpan...</span>';
+    setTimeout(() => {
+      window.location.href = '../b45c0e3c4b7a4599a72ee48093356e16/index.html';
+    }, 500);
+  }
+</script>
+
+</body></html>

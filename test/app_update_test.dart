@@ -65,7 +65,7 @@ void main() {
       expect(find.text('There are new features available,\nplease update your app'), findsOneWidget);
 
       // Verify Action Button
-      expect(find.text('Update'), findsOneWidget);
+      expect(find.text('Perbarui Sekarang'), findsOneWidget);
 
       // Verify PopScope restricts back navigation (canPop is false)
       final popScopeFinder = find.byType(PopScope);
@@ -74,12 +74,12 @@ void main() {
       expect(popScope.canPop, isFalse);
 
       // Verify Update Button tap
-      await tester.tap(find.text('Update'));
+      await tester.tap(find.text('Perbarui Sekarang'));
       await tester.pump();
       expect(updatePressed, isTrue);
     });
 
-    testWidgets('Tapping Update switches to clean progress bar without percentage text', (
+    testWidgets('Tapping Update switches to progress bar during download', (
       WidgetTester tester,
     ) async {
       await tester.pumpWidget(
@@ -95,17 +95,15 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Update'), findsOneWidget);
+      expect(find.text('Perbarui Sekarang'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsNothing);
 
-      // Tap Update
-      await tester.tap(find.text('Update'));
+      // Tap Perbarui Sekarang
+      await tester.tap(find.text('Perbarui Sekarang'));
       await tester.pump();
 
       // Progress bar should now be visible!
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
-      // Ensure no percentage symbol is present on screen
-      expect(find.textContaining('%'), findsNothing);
 
       // Advance time so all simulated download timers complete
       await tester.pump(const Duration(seconds: 2));

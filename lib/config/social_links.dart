@@ -14,16 +14,20 @@ class SocialLinks {
   static String twitterUrl = const String.fromEnvironment('TWITTER_URL', defaultValue: '');
   static String linkedinUrl = const String.fromEnvironment('LINKEDIN_URL', defaultValue: '');
   static String supportMeUrl = const String.fromEnvironment('SUPPORT_ME_URL', defaultValue: '');
+  static String supportEmail = const String.fromEnvironment('SUPPORT_EMAIL', defaultValue: '');
 
   static bool _isLoaded = false;
   static bool get isLoaded => _isLoaded;
 
   /// Loads social links from `assets/config/social_links.json` if available.
-  static Future<void> load() async {
-    if (_isLoaded) return;
+  static Future<void> load({bool force = false}) async {
+    if (_isLoaded && !force) return;
 
     try {
-      final jsonStr = await rootBundle.loadString('assets/config/social_links.json');
+      final jsonStr = await rootBundle.loadString(
+        'assets/config/social_links.json',
+        cache: !force,
+      );
       final data = jsonDecode(jsonStr) as Map<String, dynamic>;
 
       if (data['instagramUrl'] is String && (data['instagramUrl'] as String).trim().isNotEmpty) {
@@ -44,6 +48,9 @@ class SocialLinks {
       if (data['supportMeUrl'] is String && (data['supportMeUrl'] as String).trim().isNotEmpty) {
         supportMeUrl = (data['supportMeUrl'] as String).trim();
       }
+      if (data['supportEmail'] is String && (data['supportEmail'] as String).trim().isNotEmpty) {
+        supportEmail = (data['supportEmail'] as String).trim();
+      }
     } catch (_) {
       // Safe fallback when file is not found (e.g. in fresh clone or test suite)
     } finally {
@@ -60,6 +67,7 @@ class SocialLinks {
     String twitter = '',
     String linkedin = '',
     String supportMe = '',
+    String supportEmail = '',
   }) {
     instagramUrl = instagram;
     facebookUrl = facebook;
@@ -67,6 +75,7 @@ class SocialLinks {
     twitterUrl = twitter;
     linkedinUrl = linkedin;
     supportMeUrl = supportMe;
+    SocialLinks.supportEmail = supportEmail;
     _isLoaded = true;
   }
 }

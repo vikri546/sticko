@@ -24,6 +24,8 @@ void main() {
   const channel = MethodChannel('com.pkri.sticko/stickers');
   final List<String> playedAudioPaths = [];
   int stopAudioCallCount = 0;
+  final List<Map<String, dynamic>> chatChooserCalls = [];
+  final List<Map<String, dynamic>> urlChooserCalls = [];
 
   List<Uint8List> buildDummyVideoFrames(int count) {
     final frames = <Uint8List>[];
@@ -43,6 +45,8 @@ void main() {
     backupDir = await Directory.systemTemp.createTemp('video_audio_backup_test_');
     playedAudioPaths.clear();
     stopAudioCallCount = 0;
+    chatChooserCalls.clear();
+    urlChooserCalls.clear();
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (MethodCall call) async {
@@ -59,6 +63,18 @@ void main() {
           return true;
         case 'stopStickerAudio':
           stopAudioCallCount++;
+          return true;
+        case 'openWhatsAppChatChooser':
+          final args = Map<String, dynamic>.from(
+            (call.arguments as Map?) ?? const {},
+          );
+          chatChooserCalls.add(args);
+          return true;
+        case 'openWhatsAppUrlChooser':
+          final args = Map<String, dynamic>.from(
+            (call.arguments as Map?) ?? const {},
+          );
+          urlChooserCalls.add(args);
           return true;
         case 'extractVideoStickerWithAudio':
           final args = call.arguments as Map<dynamic, dynamic>;
@@ -137,17 +153,16 @@ void main() {
         expect(find.byKey(const Key('pack_type_static')), findsOneWidget);
         expect(find.byKey(const Key('pack_type_gif')), findsOneWidget);
         expect(find.byKey(const Key('pack_type_video_audio')), findsOneWidget);
-        expect(find.text('Statis'), findsOneWidget);
-        expect(find.text('Animasi'), findsOneWidget);
-        expect(find.text('Video Audio'), findsOneWidget);
-        expect(find.text('MP4 + Suara (≤ 10s)'), findsOneWidget);
+        expect(find.text('Stiker Statis'), findsOneWidget);
+        expect(find.text('Stiker Animasi'), findsOneWidget);
+        expect(find.text('Stiker Audio'), findsOneWidget);
 
         await tester.enterText(find.byType(TextField).first, 'Paket Video Suara');
         await tester.tap(find.byKey(const Key('pack_type_video_audio')));
         await tester.pump();
 
         expect(
-          find.textContaining('Mendukung video .mp4 dsb. maks 10 detik yang memiliki suara'),
+          find.textContaining('Mendukung video .mp4 maks 10 detik bersuara'),
           findsOneWidget,
         );
 
@@ -354,19 +369,19 @@ void main() {
           findsOneWidget,
         );
 
-        // 2. HomeScreen shows Audio badge on Video Audio pack card
+        // 2. HomeScreen shows Koleksi Suara & Audio badge
         await tester.pumpWidget(const MaterialApp(home: HomeScreen()));
         await tester.pump();
-        expect(find.text('Koleksi Suara'), findsOneWidget);
-        expect(find.text('Audio'), findsOneWidget);
+        expect(find.text('Koleksi Suara'), findsAtLeastNWidgets(1));
+        expect(find.text('Audio'), findsAtLeastNWidgets(1));
 
-        // 3. PackDetailScreen shows Video Audio (≤10s) badge and tap-to-play speaker button on tile
+        // 3. PackDetailScreen shows AUDIO badge and tap-to-play speaker button on tile
         await tester.pumpWidget(
           MaterialApp(home: PackDetailScreen(packIdentifier: packId)),
         );
         await tester.pump();
 
-        expect(find.text('Video Audio (≤10s)'), findsOneWidget);
+        expect(find.text('AUDIO'), findsOneWidget);
         final speakerBtn = find.byKey(
           ValueKey('sticker_audio_btn_${savedSticker.imageFileName}'),
         );
@@ -811,14 +826,14 @@ void main() {
     );
 
     testWidgets(
-      'Explore page shows circular WhatsApp Chatbot button at top-right with Ya/Tidak confirmation modal',
+      'Profil page Layanan WhatsApp directly opens native WhatsApp chooser with !menu and Sticko WA Channel without confirmation modal',
       (WidgetTester tester) async {
         tester.view.physicalSize = const Size(430, 932);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final launchedUris = <Uri>[];
+        final launchedUrls = <Uri>[];
         AudioStickerBotService().resetForTesting(customDir: tempDir.path);
         AudioStickerBotService.mockHttpClientFactory = () => _FakeBotHttpClient(
               onRequest: (method, uri, body) => (
@@ -830,7 +845,7 @@ void main() {
               ),
             );
         AudioStickerBotService.mockUrlLauncher = (deepUri, webUri) async {
-          launchedUris.add(deepUri);
+          launchedUrls.add(webUri);
           return true;
         };
         addTearDown(() {
@@ -843,51 +858,62 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 1. Verify circular Chatbot icon button exists in top-right of Explore header
+        // 1. Beranda does not have the chatbot button
+        expect(find.byKey(const Key('explore_chatbot_button')), findsNothing);
+
+        // 2. Switch to Profil tab -> shows Layanan WhatsApp section above Pengaturan & Integrasi
+        await tester.tap(find.text('Profil'));
+        await tester.pumpAndSettle();
+
+        final waServicesSection = find.text('Layanan WhatsApp');
+        final settingsSection = find.text('Pengaturan & Integrasi');
         final chatbotBtn = find.byKey(const Key('explore_chatbot_button'));
+        final channelBtn = find.byKey(const Key('account_wa_channel_button'));
+        expect(waServicesSection, findsOneWidget);
+        expect(settingsSection, findsOneWidget);
         expect(chatbotBtn, findsOneWidget);
-        final btnCenter = tester.getCenter(chatbotBtn);
-        expect(btnCenter.dx, greaterThan(300)); // right side of 430px viewport
-        expect(btnCenter.dy, lessThan(120)); // top AppBar region
+        expect(channelBtn, findsOneWidget);
+        expect(find.text('Channel WhatsApp Sticko'), findsOneWidget);
+        expect(
+          tester.getTopLeft(waServicesSection).dy,
+          lessThan(tester.getTopLeft(settingsSection).dy),
+        );
+        expect(
+          tester.getTopLeft(chatbotBtn).dy,
+          lessThan(tester.getTopLeft(channelBtn).dy),
+        );
+        expect(
+          tester.getTopLeft(channelBtn).dy,
+          lessThan(tester.getTopLeft(settingsSection).dy),
+        );
 
-        // 2. Tap button -> shows confirmation modal with info and Tidak / Ya, Lanjutkan
-        await tester.tap(chatbotBtn);
-        await tester.pumpAndSettle();
-
-        expect(find.byKey(const Key('explore_chatbot_modal')), findsOneWidget);
-        expect(find.text('Chatbot WhatsApp Sticko'), findsOneWidget);
-        expect(find.byKey(const Key('chatbot_schedule_info')), findsOneWidget);
-        expect(find.text('Jam Aktif Chatbot'), findsOneWidget);
-        expect(find.textContaining('19:00'), findsOneWidget);
-        expect(find.textContaining('21:00'), findsOneWidget);
-        expect(find.textContaining('aplikasi Sticko'), findsOneWidget);
-        expect(find.text('Tidak'), findsOneWidget);
-        expect(find.text('Ya, Lanjutkan'), findsOneWidget);
-
-        // 3. Tap Tidak -> dismisses modal without opening WhatsApp
-        await tester.tap(find.byKey(const Key('chatbot_modal_cancel_button')));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('explore_chatbot_modal')), findsNothing);
-        expect(launchedUris, isEmpty);
-
-        // 4. Tap button again -> tap Ya, Lanjutkan -> opens WhatsApp chat with !menu
-        await tester.tap(chatbotBtn);
-        await tester.pumpAndSettle();
+        // 3. Tap Chatbot button -> directly opens WhatsApp chooser with !menu (no in-app modal!)
         await tester.runAsync(() async {
-          await tester.tap(
-            find.byKey(const Key('chatbot_modal_confirm_button')),
-          );
+          await tester.tap(chatbotBtn);
           await Future<void>.delayed(const Duration(milliseconds: 200));
         });
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('explore_chatbot_modal')), findsNothing);
-        expect(launchedUris.length, equals(1));
+        expect(chatChooserCalls.length, equals(1));
+        expect(chatChooserCalls.first['phone'], equals('6285165569106'));
+        expect(chatChooserCalls.first['text'], equals('!menu'));
+        expect(chatChooserCalls.first['title'], equals('Pilih WhatsApp'));
+
+        // 4. Tap Channel WhatsApp Sticko button -> directly opens native WhatsApp chooser for WA Channel link
+        await tester.runAsync(() async {
+          await tester.tap(channelBtn);
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        });
+        await tester.pumpAndSettle();
+
+        expect(urlChooserCalls.length, equals(1));
         expect(
-          launchedUris.first.toString(),
-          equals('whatsapp://send?phone=6285165569106&text=!menu'),
+          urlChooserCalls.first['url'],
+          equals('https://whatsapp.com/channel/0029VbAljqF90x2s4eNaCk0A'),
         );
-        expect(launchedUris.first.queryParameters['text'], equals('!menu'));
+        expect(urlChooserCalls.first['title'], equals('Pilih WhatsApp'));
+        expect(launchedUrls, isEmpty);
       },
     );
 

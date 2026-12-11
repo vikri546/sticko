@@ -4,12 +4,14 @@ import path from 'node:path';
 import {
   encodeBase64EncodedStringForUpload,
   generateMessageIDV2,
+  getBinaryNodeChild,
   getContentType,
   getMediaKeys,
   jidNormalizedUser,
   MEDIA_PATH_MAP,
   normalizeMessageContent,
   proto,
+  USyncDeviceProtocol,
 } from '@whiskeysockets/baileys';
 
 export const NEWSLETTER_MEDIA_PATH_MAP = Object.freeze({
@@ -20,7 +22,7 @@ export const NEWSLETTER_MEDIA_PATH_MAP = Object.freeze({
   ptt: '/newsletter/newsletter-audio',
   document: '/newsletter/newsletter-document',
 });
-import { cleanupDir, createTempWorkDir } from './media.js';
+import { cleanupDir, createTempWorkDir, MAX_STICKER_DURATION_SECONDS } from './media.js';
 import { isAnimatedWebp } from './webp-exif.js';
 
 const SOUND_AUDIO_SYM = Symbol.for('sticko.soundStickerAudioMessage');
@@ -62,6 +64,140 @@ export function ensureSoundStickerProtoPatch() {
     }
     return origMessageEncode(message, writer);
   };
+}
+
+// Guard Baileys 6.7.x USync device parsing against two known `400 bad-request` triggers:
+// 1. Per-user `<devices><error code="400" text="bad-request"/></devices>` aborts the entire send.
+// 2. Hosted companion devices (`is_hosted="true"`, e.g. device 99) lack `@hosted` routing in 6.7.x,
+//    causing `assertSessions` to query invalid `:99@s.whatsapp.net` / `:99@lid` JIDs -> `400 bad-request`.
+let badRequestGuardsPatched = false;
+export function ensureBaileysBadRequestGuards() {
+  if (badRequestGuardsPatched) return;
+  badRequestGuardsPatched = true;
+
+  if (typeof USyncDeviceProtocol?.prototype?.parser === 'function') {
+    const origParser = USyncDeviceProtocol.prototype.parser;
+    USyncDeviceProtocol.prototype.parser = function patchedDeviceParser(node) {
+      if (node?.tag === 'devices' && getBinaryNodeChild(node, 'error')) {
+        return { deviceList: [], keyIndex: undefined };
+      }
+      const parsed = origParser.call(this, node);
+      if (Array.isArray(parsed?.deviceList) && parsed.deviceList.some((d) => d?.isHosted)) {
+        return {
+          ...parsed,
+          deviceList: parsed.deviceList.filter((d) => !d?.isHosted),
+        };
+      }
+      return parsed;
+    };
+  }
+}
+
+export function isBadRequestError(err) {
+  if (!err) return false;
+  const msg = String(err?.message || '').toLowerCase();
+  const statusCode = Number(err?.output?.statusCode ?? err?.statusCode ?? err?.data);
+  return msg.includes('bad-request') || statusCode === 400;
+}
+
+// Normalizes group metadata so `addressingMode` and every participant's `id` share the same
+// JID domain (`@lid` vs `@s.whatsapp.net`), preventing Baileys `messages-send.js:366` from
+// encoding mismatched JIDs and triggering `assertSessions` `400 bad-request`.
+export function normalizeGroupMetadataForSend(
+  groupData,
+  { recordMapping, lidToPnMap, pnToLidMap } = {},
+) {
+  if (!groupData || !Array.isArray(groupData.participants)) return groupData;
+
+  let lidCount = 0;
+  let pnCount = 0;
+  for (const p of groupData.participants) {
+    if (!p) continue;
+    const rawId = typeof p.id === 'string' ? p.id : '';
+    const rawLid = typeof p.lid === 'string' && p.lid.endsWith('@lid') ? p.lid : rawId.endsWith('@lid') ? rawId : '';
+    const rawPn =
+      typeof p.jid === 'string' && p.jid.endsWith('@s.whatsapp.net')
+        ? p.jid
+        : rawId.endsWith('@s.whatsapp.net')
+          ? rawId
+          : '';
+    if (rawLid && rawPn && typeof recordMapping === 'function') {
+      recordMapping(rawLid, rawPn);
+    }
+    if (rawId.endsWith('@lid')) lidCount += 1;
+    else if (rawId.endsWith('@s.whatsapp.net')) pnCount += 1;
+  }
+
+  const addressingMode =
+    groupData.addressingMode === 'lid' || groupData.addressingMode === 'pn'
+      ? groupData.addressingMode
+      : lidCount > pnCount
+        ? 'lid'
+        : 'pn';
+
+  const seen = new Set();
+  const normalizedParticipants = [];
+  for (const p of groupData.participants) {
+    if (!p) continue;
+    const rawId = typeof p.id === 'string' ? p.id : '';
+    const rawLid = typeof p.lid === 'string' && p.lid.endsWith('@lid') ? p.lid : '';
+    const rawPn = typeof p.jid === 'string' && p.jid.endsWith('@s.whatsapp.net') ? p.jid : '';
+
+    let resolvedId = '';
+    if (addressingMode === 'lid') {
+      if (rawId.endsWith('@lid')) {
+        resolvedId = jidNormalizedUser(rawId);
+      } else if (rawLid) {
+        resolvedId = jidNormalizedUser(rawLid);
+      } else {
+        const lookupPn = rawId.endsWith('@s.whatsapp.net') ? jidNormalizedUser(rawId) : rawPn ? jidNormalizedUser(rawPn) : '';
+        resolvedId = (lookupPn && pnToLidMap?.get(lookupPn)) || '';
+      }
+    } else {
+      if (rawId.endsWith('@s.whatsapp.net')) {
+        resolvedId = jidNormalizedUser(rawId);
+      } else if (rawPn) {
+        resolvedId = jidNormalizedUser(rawPn);
+      } else {
+        const lookupLid = rawId.endsWith('@lid') ? jidNormalizedUser(rawId) : rawLid ? jidNormalizedUser(rawLid) : '';
+        resolvedId = (lookupLid && lidToPnMap?.get(lookupLid)) || '';
+      }
+    }
+
+    if (!resolvedId || seen.has(resolvedId)) continue;
+    seen.add(resolvedId);
+    normalizedParticipants.push({ ...p, id: resolvedId });
+  }
+
+  if (normalizedParticipants.length === 0) {
+    return { ...groupData, addressingMode };
+  }
+  return {
+    ...groupData,
+    addressingMode,
+    participants: normalizedParticipants,
+  };
+}
+
+function stripPayloadContextInfo(messagePayload) {
+  if (!messagePayload || typeof messagePayload !== 'object') return false;
+  let stripped = false;
+  for (const key of Object.keys(messagePayload)) {
+    const inner = messagePayload[key];
+    if (inner && typeof inner === 'object' && inner.contextInfo) {
+      delete inner.contextInfo;
+      stripped = true;
+    }
+  }
+  return stripped;
+}
+
+function hasPayloadContextInfo(messagePayload) {
+  if (!messagePayload || typeof messagePayload !== 'object') return false;
+  return Object.keys(messagePayload).some((key) => {
+    const inner = messagePayload[key];
+    return Boolean(inner && typeof inner === 'object' && inner.contextInfo);
+  });
 }
 
 // In-memory AES-256-CBC + 10-byte HMAC-SHA256 encryption & atomic file write BEFORE upload.
@@ -274,28 +410,129 @@ function nextMessageId(sock, prefix) {
     : `${prefix}${Date.now()}${Math.floor(Math.random() * 10000)}`;
 }
 
-export function createMediaSender({ rememberSentMessage }) {
+export function createMediaSender({
+  rememberSentMessage,
+  resolveFallbackJid,
+  onBadRequest,
+} = {}) {
+  const safeRemember = typeof rememberSentMessage === 'function' ? rememberSentMessage : () => {};
+
+  async function executeWithBadRequestRecovery({ sock, jid, hasQuote, sendFn }) {
+    try {
+      return await sendFn(jid, { stripQuote: false });
+    } catch (firstErr) {
+      if (!isBadRequestError(firstErr)) throw firstErr;
+
+      const normJid = jidNormalizedUser(jid) || jid;
+      const rawAlt = typeof resolveFallbackJid === 'function' ? resolveFallbackJid(jid, sock) : null;
+      const altJid =
+        rawAlt && (jidNormalizedUser(rawAlt) || rawAlt) !== normJid ? rawAlt : null;
+
+      let lastErr = firstErr;
+
+      // When an `@lid` send fails with `bad-request` and we know its `@s.whatsapp.net` PN,
+      // switch immediately to PN (avoids mixed PN+LID USync/encrypt rejections in Baileys 6.7.x).
+      if (normJid.endsWith('@lid') && altJid?.endsWith('@s.whatsapp.net')) {
+        await onBadRequest?.({ sock, jid, nextJid: altJid, stage: 'switch-jid', err: lastErr });
+        try {
+          const res = await sendFn(altJid, { stripQuote: true });
+          console.warn(
+            `🩹 Pulih dari bad-request (${normJid.split('@')[0]} -> ${altJid.split('@')[0]})`,
+          );
+          return res;
+        } catch (altErr) {
+          if (!isBadRequestError(altErr)) throw altErr;
+          lastErr = altErr;
+          const preparedAlt = await onBadRequest?.({
+            sock,
+            jid: altJid,
+            nextJid: altJid,
+            stage: 'retry-same-jid',
+            err: lastErr,
+          });
+          if (preparedAlt) {
+            const res = await sendFn(altJid, { stripQuote: true });
+            console.warn(
+              `🩹 Pulih dari bad-request via retry (${altJid.split('@')[0]})`,
+            );
+            return res;
+          }
+          throw lastErr;
+        }
+      }
+
+      // Otherwise try repairing the same JID (refresh group metadata / bypass bad USync / drop quote)
+      const preparedSame = await onBadRequest?.({
+        sock,
+        jid,
+        nextJid: jid,
+        stage: 'retry-same-jid',
+        err: lastErr,
+      });
+      if (preparedSame || hasQuote) {
+        try {
+          const res = await sendFn(jid, { stripQuote: true });
+          console.warn(`🩹 Pulih dari bad-request via retry (${normJid.split('@')[0]})`);
+          return res;
+        } catch (sameErr) {
+          if (!isBadRequestError(sameErr)) throw sameErr;
+          lastErr = sameErr;
+        }
+      }
+
+      // Final fallback: try alternate JID (e.g., PN -> LID) if available
+      if (altJid) {
+        await onBadRequest?.({ sock, jid, nextJid: altJid, stage: 'switch-jid', err: lastErr });
+        const res = await sendFn(altJid, { stripQuote: true });
+        console.warn(
+          `🩹 Pulih dari bad-request (${normJid.split('@')[0]} -> ${altJid.split('@')[0]})`,
+        );
+        return res;
+      }
+
+      throw lastErr;
+    }
+  }
+
   async function relayTracked(sock, jid, messagePayload, idPrefix) {
-    const msgId = nextMessageId(sock, idPrefix);
-    // Pre-register BEFORE relay so immediate E2EE retry receipts always hit cache
-    rememberSentMessage(jid, msgId, messagePayload);
-    await sock.relayMessage(jid, messagePayload, { messageId: msgId });
-    return msgId;
+    return executeWithBadRequestRecovery({
+      sock,
+      jid,
+      hasQuote: hasPayloadContextInfo(messagePayload),
+      sendFn: async (targetJid, { stripQuote }) => {
+        if (stripQuote) {
+          stripPayloadContextInfo(messagePayload);
+        }
+        const msgId = nextMessageId(sock, idPrefix);
+        // Pre-register BEFORE relay so immediate E2EE retry receipts always hit cache
+        safeRemember(targetJid, msgId, messagePayload);
+        await sock.relayMessage(targetJid, messagePayload, { messageId: msgId });
+        return msgId;
+      },
+    });
   }
 
   async function sendText(sock, jid, text, { quoted } = {}) {
-    const msgId = nextMessageId(sock, 'TXT');
-    const contextInfo = buildQuoteContextInfo(jid, quoted);
-    const fallbackPayload = contextInfo
-      ? { extendedTextMessage: { text, contextInfo } }
-      : { conversation: text };
-    rememberSentMessage(jid, msgId, fallbackPayload);
-    const sendOpts = contextInfo ? { messageId: msgId, quoted } : { messageId: msgId };
-    const sent = await sock.sendMessage(jid, { text }, sendOpts);
-    if (sent?.key?.id && sent.message) {
-      rememberSentMessage(sent.key.remoteJid || jid, sent.key.id, sent.message);
-    }
-    return sent;
+    const initialContextInfo = buildQuoteContextInfo(jid, quoted);
+    return executeWithBadRequestRecovery({
+      sock,
+      jid,
+      hasQuote: Boolean(initialContextInfo),
+      sendFn: async (targetJid, { stripQuote }) => {
+        const msgId = nextMessageId(sock, 'TXT');
+        const contextInfo = stripQuote ? undefined : buildQuoteContextInfo(targetJid, quoted);
+        const fallbackPayload = contextInfo
+          ? { extendedTextMessage: { text, contextInfo } }
+          : { conversation: text };
+        safeRemember(targetJid, msgId, fallbackPayload);
+        const sendOpts = contextInfo ? { messageId: msgId, quoted } : { messageId: msgId };
+        const sent = await sock.sendMessage(targetJid, { text }, sendOpts);
+        if (sent?.key?.id && sent.message) {
+          safeRemember(sent.key.remoteJid || targetJid, sent.key.id, sent.message);
+        }
+        return sent;
+      },
+    });
   }
 
   async function sendSticker(sock, jid, webpBuffer, { isAnimated, quoted } = {}) {
@@ -323,7 +560,10 @@ export function createMediaSender({ rememberSentMessage }) {
     // Upload sequentially so `refreshMediaConn` & Termux disk/network streams never race
     const stickerUpload = await uploadEncryptedMediaAtomic(sock, webpBuffer, 'sticker');
     const audioUpload = await uploadEncryptedMediaAtomic(sock, opusBuffer, 'audio');
-    const safeSeconds = Math.min(Math.max(Math.ceil(durationSeconds), 1), 10);
+    const safeSeconds = Math.min(
+      Math.max(Math.ceil(durationSeconds), 1),
+      MAX_STICKER_DURATION_SECONDS,
+    );
     const contextInfo = buildQuoteContextInfo(jid, quoted);
 
     const stickerProto = proto.Message.StickerMessage.fromObject({
@@ -487,7 +727,10 @@ export function createMediaSender({ rememberSentMessage }) {
   ) {
     const stickerUpload = await uploadNewsletterMediaAtomic(sock, webpBuffer, 'sticker', { fetchFn });
     const audioUpload = await uploadNewsletterMediaAtomic(sock, opusBuffer, 'audio', { fetchFn });
-    const safeSeconds = Math.min(Math.max(Math.ceil(durationSeconds), 1), 10);
+    const safeSeconds = Math.min(
+      Math.max(Math.ceil(durationSeconds), 1),
+      MAX_STICKER_DURATION_SECONDS,
+    );
 
     const stickerProto = proto.Message.StickerMessage.fromObject({
       url: stickerUpload.url,

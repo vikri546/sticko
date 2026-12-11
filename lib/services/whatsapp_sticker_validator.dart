@@ -138,9 +138,9 @@ class WhatsAppStickerValidator {
           for (final f in image.frames) {
             totalDurationMs += f.frameDuration;
           }
-          if (totalDurationMs > 10000) {
+          if (totalDurationMs > 15000) {
             errors.add(
-              'Durasi animasi stiker #${i + 1} (${(totalDurationMs / 1000).toStringAsFixed(1)}s) melebihi batas maksimal WhatsApp 10 detik.',
+              'Durasi animasi stiker #${i + 1} (${(totalDurationMs / 1000).toStringAsFixed(1)}s) melebihi batas maksimal 15 detik.',
             );
           }
         }
@@ -160,9 +160,9 @@ class WhatsAppStickerValidator {
               'Berkas audio stiker #${i + 1} (${sticker.audioFileName}) tidak ditemukan di penyimpanan.',
             );
           }
-          if (sticker.durationMs != null && sticker.durationMs! > 10000) {
+          if (sticker.durationMs != null && sticker.durationMs! > 15000) {
             errors.add(
-              'Durasi audio stiker #${i + 1} melebihi batas maksimal 10 detik.',
+              'Durasi audio stiker #${i + 1} melebihi batas maksimal 15 detik.',
             );
           }
         }

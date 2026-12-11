@@ -115,12 +115,13 @@ void main() {
 
       expect(find.byType(NotificationIconButton), findsOneWidget);
       expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+      // Floating Stitch toast starts expanded so the message is immediately readable
+      expect(find.text('Notifikasi floating aktif'), findsOneWidget);
 
-      // Expand floating notification
+      // Tapping collapses the floating pill
       await tester.tap(find.byType(NotificationIconButton));
       await tester.pumpAndSettle();
-
-      expect(find.text('Notifikasi floating aktif'), findsOneWidget);
+      expect(find.text('Notifikasi floating aktif'), findsNothing);
 
       // Dismiss programmatically
       AppNotification.dismiss();

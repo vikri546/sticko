@@ -1,12 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:sticker_flutter/services/app_preferences_service.dart';
 import 'package:sticker_flutter/services/app_update_notification_service.dart';
+import 'package:sticker_flutter/ui/theme/sticko_theme.dart';
 import 'package:sticker_flutter/ui/widgets/force_update_dialog.dart';
 
 /// Information regarding app versioning and update requirements.
@@ -86,23 +90,41 @@ class AppVersionRelease {
 /// Service that handles app version comparison, remote check, status bar notifications,
 /// and automatic APK download & installation.
 class AppUpdateService {
-  static const String defaultCurrentVersion = '1.0.9+10';
-  static const String defaultReleaseTag = 'sticko-7';
+  static const String defaultCurrentVersion = '2.0.1+11';
+  static const String defaultReleaseTag = 'sticko-8';
   static const List<String> defaultChangelog = [
-    'Fitur: Koleksi stiker bawaan developer ke-2 (Stiker-Anime-1 oleh pkri, 30 stiker) di halaman Explore',
-    'Fitur: Modal konfirmasi informasi ekspor tanpa suara saat menambahkan koleksi Stiker Video Audio ke WhatsApp',
-    'Fitur: Pembaruan Chatbot WhatsApp Sticko — Stiker & Media Studio (!menu, !sa, !s, !wm, !toimg, !tovid, !tomp3, !tovn, !smeme) dengan banner 4K 16:9',
-    'Perbaikan: Stabilitas pengiriman & pemutaran Stiker Audio WhatsApp melalui unggahan media atomik dan sinkronisasi sesi otomatis',
-    'Perbaikan: Kerapian tata letak dialog, badge header koleksi, serta validasi lintas perintah pada Chatbot Sticko',
+    'Fitur: Desain ulang antarmuka Sticko 2.0 di Beranda, Koleksi, Profil, Editor Stiker, Pindai Duplikat, dan Modal Pembaruan',
+    'Fitur: Pembuatan Stiker Teks Brat (di aplikasi & perintah !brat Chatbot WA) serta opsi ganti logo aplikasi',
+    'Fitur: 3 paket developer baru (Stiker-Kartun-1, Stiker-Gif-1, Stiker-Gif-2) dengan unduh manual berprogres & auto-crop 1:1',
+    'Fitur: Pindai Stiker Duplikat offline, halaman Sosmed & Support Me, tombol Channel WA Sticko, dan cek update latar belakang',
+    'Perbaikan: Editor stiker (Fit/Penuh/Bulat, zoom presisi, drag teks), ikon notifikasi bilah status release, serta stabilitas Chatbot WA',
   ];
 
   /// Complete chronological release history across Sticko APK versions.
   static const List<AppVersionRelease> defaultVersionHistory = [
     AppVersionRelease(
+      version: '2.0.1+11',
+      releaseTag: 'sticko-8',
+      releaseDate: '11 Des 2026',
+      isLatest: true,
+      features: [
+        'Desain ulang antarmuka Sticko 2.0 yang lebih bersih di Beranda, Koleksi, Profil, Editor Stiker, Pindai Duplikat, dan Modal Pembaruan',
+        'Fitur baru Stiker Teks Brat (di aplikasi & perintah !brat pada Chatbot WA) serta pilihan ganti logo aplikasi Sticko',
+        '3 paket stiker bawaan baru (Stiker-Kartun-1, Stiker-Gif-1, Stiker-Gif-2) dengan auto-crop 1:1 penuh tanpa background tambahan',
+        'Pindai Stiker Duplikat offline berbasis kemiripan visual serta halaman khusus Sosmed & Support Me',
+        'Tombol langsung Channel WhatsApp Sticko di Profil dan notifikasi otomatis status koneksi Chatbot WA',
+      ],
+      bugFixes: [
+        'Perbaikan editor stiker (mode Fit/Penuh/Bulat, zoom presisi, drag teks) serta validasi nama paket agar tidak duplikat',
+        'Dukungan durasi stiker animasi & audio hingga 15 detik pada Chatbot WA serta layar tetap menyala selama pemrosesan stiker',
+        'Perbaikan pull-to-refresh Beranda, propagasi tagar koleksi, dan penyesuaian tipe paket saat menyimpan stiker',
+      ],
+    ),
+    AppVersionRelease(
       version: '1.0.9+10',
       releaseTag: 'sticko-7',
       releaseDate: '29 Nov 2026',
-      isLatest: true,
+      isLatest: false,
       features: [
         'Koleksi stiker bawaan developer ke-2 (Stiker-Anime-1 oleh pkri, 30 stiker) langsung hadir di halaman Explore',
         'Modal konfirmasi informasi ekspor tanpa suara saat menambahkan koleksi Stiker Video Audio ke WhatsApp',
@@ -226,7 +248,7 @@ class AppUpdateService {
   static const String defaultUpdateCheckUrl =
       'https://raw.githubusercontent.com/vikri546/sticko/main/version.json';
   static const String defaultDirectApkUrl =
-      'https://github.com/vikri546/sticko/releases/download/sticko-7/sticko-app-1.0.9.apk';
+      'https://github.com/vikri546/sticko/releases/download/sticko-8/sticko-app-2.0.1.apk';
 
   static bool _isDialogShowing = false;
 
@@ -705,7 +727,10 @@ class AppUpdateService {
   }) async {
     if (mockUpdateChecker != null && checkUrl == null && customClient == null) {
       final mocked = await mockUpdateChecker!();
-      if (mocked != null && mocked.hasUpdate && showStatusBarNotification) {
+      if (mocked != null &&
+          mocked.hasUpdate &&
+          showStatusBarNotification &&
+          AppPreferencesService().shouldShowApkUpdateNotification()) {
         await AppUpdateNotificationService().showUpdateAvailable(
           version: mocked.latestVersion,
           title: mocked.title,
@@ -832,7 +857,9 @@ class AppUpdateService {
         );
 
         // If an update is available, trigger Android status bar notification in real-time
-        if (info.hasUpdate && showStatusBarNotification) {
+        if (info.hasUpdate &&
+            showStatusBarNotification &&
+            AppPreferencesService().shouldShowApkUpdateNotification()) {
           await AppUpdateNotificationService().showUpdateAvailable(
             version: info.latestVersion,
             title: info.title,
@@ -1127,6 +1154,7 @@ class AppUpdateService {
         await showDialog<void>(
           context: context,
           barrierDismissible: false,
+          barrierColor: Colors.black.withAlpha(140),
           builder: (ctx) => _AutoUpdateDialog(updateInfo: updateInfo),
         );
       }
@@ -1174,12 +1202,14 @@ class _AutoUpdateDialog extends StatefulWidget {
 
 class _AutoUpdateDialogState extends State<_AutoUpdateDialog> {
   bool _isDownloading = false;
+  bool _isCompleted = false;
   double _progress = 0.0;
   String? _errorMessage;
 
   Future<void> _startUpdate() async {
     setState(() {
       _isDownloading = true;
+      _isCompleted = false;
       _progress = 0.0;
       _errorMessage = null;
     });
@@ -1199,7 +1229,11 @@ class _AutoUpdateDialogState extends State<_AutoUpdateDialog> {
       );
 
       if (mounted) {
-        Navigator.of(context).pop();
+        setState(() {
+          _isDownloading = false;
+          _isCompleted = true;
+          _progress = 1.0;
+        });
       }
     } catch (e) {
       if (mounted) {
@@ -1211,183 +1245,508 @@ class _AutoUpdateDialogState extends State<_AutoUpdateDialog> {
     }
   }
 
+  static const double _dialogRadius = 12.0;
+  static const double _outerRadius = 7.0;
+  static const List<ui.FontFeature> _tabularNums = [
+    ui.FontFeature.tabularFigures(),
+  ];
+
   @override
   Widget build(BuildContext context) {
-    final pct = (_progress * 100).clamp(0, 100).toInt();
+    final c = StickoColors.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final line = c.outlineVariant.withAlpha(isDark ? 95 : 85);
+    final pct = (_progress * 100).clamp(0, 100).toInt();
     final changelogItems = widget.updateInfo.effectiveChangelog;
 
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      title: Row(
-        children: [
-          const Icon(Icons.system_update_rounded, color: Color(0xFF128C7E), size: 28),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              widget.updateInfo.title,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
-      ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    return PopScope(
+      canPop: false,
+      child: Dialog(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: Container(
             decoration: BoxDecoration(
-              color: const Color(0xFF128C7E).withAlpha(30),
-              borderRadius: BorderRadius.circular(6),
+              color: c.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(_dialogRadius),
+              border: Border.all(color: line),
             ),
-            child: Text(
-              'v${widget.updateInfo.currentVersion} → v${widget.updateInfo.latestVersion}',
-              style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF25D366),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            widget.updateInfo.message,
-            style: const TextStyle(fontSize: 14, height: 1.45),
-          ),
-          if (changelogItems.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Container(
-              key: const Key('update_changelog_box'),
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? Colors.white.withAlpha(12)
-                    : const Color(0xFFF4F6F8),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: isDark
-                      ? Colors.white.withAlpha(28)
-                      : Colors.black.withAlpha(20),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Informasi Pembaruan',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: isDark ? Colors.white : Colors.black87,
-                    ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 1. Header Band
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Image.asset(
+                        'lib/images/sticko-app-v2.png',
+                        width: 46,
+                        height: 46,
+                        fit: BoxFit.contain,
+                        filterQuality: FilterQuality.high,
+                        errorBuilder: (_, _, _) => Icon(
+                          Icons.system_update_rounded,
+                          size: 36,
+                          color: c.onSurface,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              widget.updateInfo.title,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.25,
+                                color: c.onSurface,
+                                height: 1.2,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'v${widget.updateInfo.currentVersion} → v${widget.updateInfo.latestVersion}',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: c.onSurfaceVariant,
+                                fontFeatures: _tabularNums,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 6),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 150),
-                    child: SingleChildScrollView(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: changelogItems.map((item) {
-                          final cleanText = item
-                              .trim()
-                              .replaceFirst(RegExp(r'^[-•*]\s*'), '');
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '- ',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    height: 1.4,
-                                    fontWeight: FontWeight.w600,
-                                    color: isDark
-                                        ? Colors.white70
-                                        : Colors.black87,
+                ),
+
+              Divider(height: 1, thickness: 1, color: line),
+
+              // 2. Body Band
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.updateInfo.message,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: c.onSurfaceVariant,
+                          height: 1.45,
+                        ),
+                      ),
+                      if (changelogItems.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          key: const Key('update_changelog_box'),
+                          width: double.infinity,
+                          decoration: BoxDecoration(
+                            color: c.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(_outerRadius),
+                            border: Border.all(color: line),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  9,
+                                  12,
+                                  8,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'Informasi Pembaruan',
+                                        style: GoogleFonts.plusJakartaSans(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: -0.1,
+                                          color: c.onSurface,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      '${changelogItems.length} item',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: c.outline,
+                                        fontFeatures: _tabularNums,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Divider(height: 1, thickness: 1, color: line),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxHeight: 156,
+                                ),
+                                child: SingleChildScrollView(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    12,
+                                    9,
+                                    12,
+                                    8,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: changelogItems.map((item) {
+                                      final cleanText = item
+                                          .trim()
+                                          .replaceFirst(
+                                            RegExp(r'^[-•*]\s*'),
+                                            '',
+                                          );
+                                      return Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 5,
+                                        ),
+                                        child: Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              '- ',
+                                              style:
+                                                  GoogleFonts.plusJakartaSans(
+                                                fontSize: 12,
+                                                height: 1.45,
+                                                fontWeight: FontWeight.w600,
+                                                color: c.outline,
+                                              ),
+                                            ),
+                                            Expanded(
+                                              child: Text(
+                                                cleanText,
+                                                style:
+                                                    GoogleFonts.plusJakartaSans(
+                                                  fontSize: 12,
+                                                  height: 1.45,
+                                                  fontWeight: FontWeight.w500,
+                                                  color: c.onSurfaceVariant,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    }).toList(),
                                   ),
                                 ),
-                                Expanded(
-                                  child: Text(
-                                    cleanText,
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      height: 1.4,
-                                      color: isDark
-                                          ? Colors.white70
-                                          : Colors.black87,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (_isDownloading) ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: c.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(_outerRadius),
+                            border: Border.all(color: line),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Mengunduh paket APK...',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: c.onSurface,
+                                      ),
                                     ),
                                   ),
+                                  Text(
+                                    '$pct%',
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: c.primary,
+                                      fontFeatures: _tabularNums,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(3),
+                                child: LinearProgressIndicator(
+                                  value: _progress > 0 ? _progress : null,
+                                  minHeight: 6,
+                                  backgroundColor:
+                                      c.outlineVariant.withAlpha(75),
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    c.primary,
+                                  ),
                                 ),
-                              ],
+                              ),
+                              const SizedBox(height: 7),
+                              Text(
+                                'Progres juga dapat dipantau di bilah status.',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 11,
+                                  color: c.outline,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (_isCompleted) ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: c.success.withAlpha(isDark ? 28 : 18),
+                            borderRadius: BorderRadius.circular(_outerRadius),
+                            border: Border.all(
+                              color: c.success.withAlpha(isDark ? 75 : 55),
                             ),
-                          );
-                        }).toList(),
-                      ),
-                    ),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 1),
+                                child: Icon(
+                                  Icons.check_circle_rounded,
+                                  color: c.success,
+                                  size: 18,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Unduhan selesai (100%)',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: c.onSurface,
+                                        fontFeatures: _tabularNums,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'APK v${widget.updateInfo.latestVersion} siap dipasang di perangkat Anda.',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: c.onSurfaceVariant,
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (_errorMessage != null) ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.all(11),
+                          decoration: BoxDecoration(
+                            color: c.error.withAlpha(isDark ? 30 : 18),
+                            borderRadius: BorderRadius.circular(_outerRadius),
+                            border: Border.all(
+                              color: c.error.withAlpha(isDark ? 80 : 60),
+                            ),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 1),
+                                child: Icon(
+                                  Icons.error_outline_rounded,
+                                  size: 16,
+                                  color: c.error,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _errorMessage!,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                    color: c.error,
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                ],
-              ),
-            ),
-          ],
-          if (_isDownloading) ...[
-            const SizedBox(height: 18),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: _progress > 0 ? _progress : null,
-                minHeight: 7,
-                backgroundColor: Colors.grey.withAlpha(50),
-                valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF25D366)),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Mengunduh APK ($pct%) • Pantau juga di bilah status',
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-          ],
-          if (_errorMessage != null) ...[
-            const SizedBox(height: 12),
-            Text(
-              _errorMessage!,
-              style: const TextStyle(fontSize: 12.5, color: Colors.redAccent),
-            ),
-          ],
-        ],
-      ),
-      actions: _isDownloading
-          ? [
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Latar Belakang'),
-              ),
-            ]
-          : [
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Nanti'),
-              ),
-              if (_errorMessage != null)
-                TextButton(
-                  onPressed: () => AppUpdateService.launchUpdateUrl(
-                    widget.updateInfo.updateUrl,
-                  ),
-                  child: const Text('Buka Browser'),
                 ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF128C7E),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                ),
-                onPressed: _startUpdate,
-                child: Text(_errorMessage != null ? 'Coba Lagi' : 'Perbarui Sekarang'),
+              ),
+
+              Divider(height: 1, thickness: 1, color: line),
+
+              // 3. Footer Action Band
+              Container(
+                color: c.surfaceContainerLow.withAlpha(isDark ? 90 : 140),
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
+                child: _buildFooterActions(c, line, pct),
               ),
             ],
+          ),
+        ),
+      ),
+    ),
+    );
+  }
+
+  Widget _buildFooterActions(StickoColors c, Color line, int pct) {
+    if (_isDownloading) {
+      return SizedBox(
+        height: 44,
+        child: FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: c.primary.withAlpha(180),
+            foregroundColor: c.onPrimary,
+            disabledBackgroundColor: c.primary.withAlpha(140),
+            disabledForegroundColor: c.onPrimary,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(_outerRadius),
+            ),
+          ),
+          onPressed: null,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 15,
+                height: 15,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: c.onPrimary,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'Mengunduh Pembaruan ($pct%)...',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: _tabularNums,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_isCompleted) {
+      return SizedBox(
+        height: 44,
+        child: FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: c.primary,
+            foregroundColor: c.onPrimary,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(_outerRadius),
+            ),
+          ),
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(
+            'Pasang Sekarang',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 44,
+          child: FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: c.primary,
+              foregroundColor: c.onPrimary,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(_outerRadius),
+              ),
+            ),
+            onPressed: _startUpdate,
+            child: Text(
+              _errorMessage != null ? 'Coba Lagi' : 'Perbarui Sekarang',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+        if (_errorMessage != null) ...[
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 34,
+            child: TextButton(
+              onPressed: () => AppUpdateService.launchUpdateUrl(
+                widget.updateInfo.updateUrl,
+              ),
+              child: Text(
+                'Buka Browser',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

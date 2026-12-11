@@ -9,6 +9,7 @@ class SocialMediaButtonsRow extends StatelessWidget {
   final VoidCallback onTapTwitter;
   final VoidCallback onTapLinkedIn;
   final bool isDark;
+  final bool showShadow;
 
   const SocialMediaButtonsRow({
     super.key,
@@ -18,6 +19,7 @@ class SocialMediaButtonsRow extends StatelessWidget {
     required this.onTapTwitter,
     required this.onTapLinkedIn,
     required this.isDark,
+    this.showShadow = true,
   });
 
   @override
@@ -28,35 +30,31 @@ class SocialMediaButtonsRow extends StatelessWidget {
         _buildCircleButton(
           tooltip: 'Instagram',
           onTap: onTapInstagram,
-          icon: const _InstagramIcon(),
+          icon: const InstagramBrandIcon(),
         ),
         const SizedBox(width: 14),
         _buildCircleButton(
           tooltip: 'Facebook',
           onTap: onTapFacebook,
-          icon: const Icon(
-            Icons.facebook,
-            size: 22,
-            color: Color(0xFF1877F2),
-          ),
+          icon: const FacebookBrandIcon(),
         ),
         const SizedBox(width: 14),
         _buildCircleButton(
           tooltip: 'TikTok',
           onTap: onTapTikTok,
-          icon: _TikTokIcon(isDark: isDark),
+          icon: TikTokBrandIcon(isDark: isDark),
         ),
         const SizedBox(width: 14),
         _buildCircleButton(
           tooltip: 'Twitter / X',
           onTap: onTapTwitter,
-          icon: _TwitterXIcon(isDark: isDark),
+          icon: TwitterXBrandIcon(isDark: isDark),
         ),
         const SizedBox(width: 14),
         _buildCircleButton(
           tooltip: 'LinkedIn',
           onTap: onTapLinkedIn,
-          icon: const _LinkedInIcon(),
+          icon: const LinkedInBrandIcon(),
         ),
       ],
     );
@@ -87,13 +85,15 @@ class SocialMediaButtonsRow extends StatelessWidget {
                 color: isDark ? const Color(0x28FFFFFF) : const Color(0x18000000),
                 width: 1.2,
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withAlpha(isDark ? 30 : 12),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
-                ),
-              ],
+              boxShadow: showShadow
+                  ? [
+                      BoxShadow(
+                        color: Colors.black.withAlpha(isDark ? 30 : 12),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ]
+                  : null,
             ),
             alignment: Alignment.center,
             child: icon,
@@ -105,17 +105,33 @@ class SocialMediaButtonsRow extends StatelessWidget {
 }
 
 /// Custom painted Instagram camera icon with modern gradient
-class _InstagramIcon extends StatelessWidget {
-  const _InstagramIcon();
+class InstagramBrandIcon extends StatelessWidget {
+  final double size;
+  const InstagramBrandIcon({super.key, this.size = 20});
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 20,
-      height: 20,
+      width: size,
+      height: size,
       child: CustomPaint(
         painter: _InstagramPainter(),
       ),
+    );
+  }
+}
+
+/// Facebook brand icon
+class FacebookBrandIcon extends StatelessWidget {
+  final double size;
+  const FacebookBrandIcon({super.key, this.size = 22});
+
+  @override
+  Widget build(BuildContext context) {
+    return Icon(
+      Icons.facebook,
+      size: size,
+      color: const Color(0xFF1877F2),
     );
   }
 }
@@ -177,15 +193,16 @@ class _InstagramPainter extends CustomPainter {
 }
 
 /// Custom painted TikTok icon
-class _TikTokIcon extends StatelessWidget {
+class TikTokBrandIcon extends StatelessWidget {
   final bool isDark;
-  const _TikTokIcon({required this.isDark});
+  final double size;
+  const TikTokBrandIcon({super.key, required this.isDark, this.size = 19});
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 19,
-      height: 19,
+      width: size,
+      height: size,
       child: CustomPaint(
         painter: _TikTokPainter(
           color: isDark ? Colors.white : const Color(0xFF111111),
@@ -239,15 +256,16 @@ class _TikTokPainter extends CustomPainter {
 }
 
 /// Custom painted Twitter / X icon
-class _TwitterXIcon extends StatelessWidget {
+class TwitterXBrandIcon extends StatelessWidget {
   final bool isDark;
-  const _TwitterXIcon({required this.isDark});
+  final double size;
+  const TwitterXBrandIcon({super.key, required this.isDark, this.size = 17});
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 17,
-      height: 17,
+      width: size,
+      height: size,
       child: CustomPaint(
         painter: _TwitterXPainter(
           color: isDark ? Colors.white : const Color(0xFF0F1419),
@@ -302,24 +320,25 @@ class _TwitterXPainter extends CustomPainter {
 }
 
 /// Custom painted LinkedIn icon
-class _LinkedInIcon extends StatelessWidget {
-  const _LinkedInIcon();
+class LinkedInBrandIcon extends StatelessWidget {
+  final double size;
+  const LinkedInBrandIcon({super.key, this.size = 20});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 20,
-      height: 20,
+      width: size,
+      height: size,
       decoration: BoxDecoration(
         color: const Color(0xFF0A66C2),
         borderRadius: BorderRadius.circular(3.5),
       ),
       alignment: Alignment.center,
-      child: const Text(
+      child: Text(
         'in',
         style: TextStyle(
           color: Colors.white,
-          fontSize: 13,
+          fontSize: size * 0.65,
           fontWeight: FontWeight.bold,
           height: 1.0,
           letterSpacing: -0.5,
