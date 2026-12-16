@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:sticker_flutter/services/app_update_notification_service.dart';
 import 'package:sticker_flutter/services/sticker_pack_manager.dart';
 import 'package:sticker_flutter/services/whatsapp_stickers_service.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -255,6 +256,13 @@ class AudioStickerBotService extends ChangeNotifier {
             (data['botWhatsAppNumber'] as String?)?.trim() ?? '';
         _apiKey = (data['apiKey'] as String?)?.trim() ?? '';
         _useEnvelope = data['useEnvelope'] as bool? ?? false;
+        if (_bridgeUrl.isNotEmpty) {
+          unawaited(
+            AppUpdateNotificationService().syncBackgroundMonitors(
+              manualBridgeUrl: _bridgeUrl,
+            ),
+          );
+        }
       }
     } catch (e) {
       debugPrint('Error loading audio bot config: $e');
@@ -301,6 +309,11 @@ class AudioStickerBotService extends ChangeNotifier {
     } catch (e) {
       debugPrint('Error saving audio bot config: $e');
     }
+    unawaited(
+      AppUpdateNotificationService().syncBackgroundMonitors(
+        manualBridgeUrl: _bridgeUrl,
+      ),
+    );
     notifyListeners();
   }
 
@@ -576,6 +589,19 @@ class AudioStickerBotService extends ChangeNotifier {
     if (res.lastActionId != null) {
       _lastActionId = res.lastActionId;
     }
+    final nativeState = switch (nextState) {
+      TermuxBotConnectionState.connected => 'connected',
+      TermuxBotConnectionState.awaitingPairing => 'awaiting_pairing',
+      TermuxBotConnectionState.offline || TermuxBotConnectionState.unknown =>
+        'offline',
+    };
+    unawaited(
+      AppUpdateNotificationService().syncTermuxBotBaseline(
+        state: nativeState,
+        actionId: res.lastActionId,
+        withinActiveHours: res.withinActiveHours,
+      ),
+    );
     notifyListeners();
 
     // 1. Initial check when entering Sticko: always inform user whether Termux bot is active or offline

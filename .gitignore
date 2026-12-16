@@ -50,6 +50,8 @@ assets/config/social_links.json
 *.private.dart
 
 # Sticko Audio Bot runtime & WhatsApp session credentials
+.env
+bot/sticko-audio-bot/.env
 bot/sticko-audio-bot/node_modules/
 bot/sticko-audio-bot/auth_session/
 bot/sticko-audio-bot/.public_url.txt

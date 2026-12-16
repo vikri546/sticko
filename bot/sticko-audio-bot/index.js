@@ -1,3 +1,4 @@
+import './lib/env.js';
 import dns from 'node:dns';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -18,7 +19,7 @@ import {
   cleanupDir,
   convertToOpusBuffer,
   createTempWorkDir,
-  MAX_STICKER_DURATION_SECONDS,
+  MAX_AUDIO_STICKER_DURATION_SECONDS,
 } from './lib/media.js';
 import {
   createMediaSender,
@@ -29,8 +30,12 @@ import {
 import {
   classifyDisconnect,
   computeReconnectDelayMs,
+  DEFAULT_NETWORK_PING_MS,
+  resolveKeepAliveIntervalMs,
   resolveWhatsAppWebVersion,
+  startNetworkKeepAlive,
 } from './lib/wa-connection.js';
+import { sysLog } from './lib/logger.js';
 import { createCommandRouter } from './commands/index.js';
 
 // Prefer IPv4 on Android Termux / mobile carrier networks where IPv6 routing often drops WebSockets
@@ -97,8 +102,27 @@ const PORT = Number(process.env.PORT || 3100);
 const API_KEY = (process.env.STICKO_BOT_API_KEY || '').trim();
 const AUTH_DIR = process.env.STICKO_AUTH_DIR || path.resolve('./auth_session');
 const PID_FILE = path.resolve('./.bot.pid');
+const PUBLIC_URL_FILE = path.resolve('./.public_url.txt');
+const WA_KEEP_ALIVE_MS = resolveKeepAliveIntervalMs(process.env.WA_KEEP_ALIVE_MS);
+const NETWORK_PING_MS =
+  String(process.env.KEEP_ALIVE_PING_MS ?? '').trim() === '0'
+    ? 0
+    : resolveKeepAliveIntervalMs(process.env.KEEP_ALIVE_PING_MS, DEFAULT_NETWORK_PING_MS, {
+        minMs: 15_000,
+        maxMs: 300_000,
+      });
 const MAX_BODY_BYTES = 25 * 1024 * 1024; // 25 MB batch limit
 const BOT_STARTED_AT = Date.now();
+let networkKeepAlive = null;
+
+function readCurrentPublicUrl() {
+  try {
+    if (!fs.existsSync(PUBLIC_URL_FILE)) return '';
+    return fs.readFileSync(PUBLIC_URL_FILE, 'utf8').split(/\r?\n/)[0].trim();
+  } catch (_) {
+    return '';
+  }
+}
 
 try {
   fs.writeFileSync(PID_FILE, `${process.pid}\n`);
@@ -111,15 +135,14 @@ function cleanupPidFile() {
     }
   } catch (_) {}
 }
+function shutdownGracefully() {
+  networkKeepAlive?.stop();
+  cleanupPidFile();
+  process.exit(0);
+}
 process.on('exit', cleanupPidFile);
-process.on('SIGINT', () => {
-  cleanupPidFile();
-  process.exit(0);
-});
-process.on('SIGTERM', () => {
-  cleanupPidFile();
-  process.exit(0);
-});
+process.on('SIGINT', shutdownGracefully);
+process.on('SIGTERM', shutdownGracefully);
 
 // Lightweight TTL CacheStore compatible with Baileys `msgRetryCounterCache` & `cachedGroupMetadata`
 function createMemoryCacheStore(ttlMs = 10 * 60 * 1000, maxEntries = 500) {
@@ -265,8 +288,8 @@ function getStoredMessage(key) {
     }
   }
 
-  console.log(
-    `🔁 Retry dekripsi WA diminta (id: ${key.id}, dari: ${rawSender.split('@')[0] || 'peer'}) -> ${found ? 'pesan ditemukan & dikirim ulang ✅' : 'tidak ada di cache ⚠️'}`,
+  sysLog.info(
+    `Retry dekripsi WA diminta (id=${key.id}, dari=${rawSender.split('@')[0] || 'peer'}): ${found ? 'pesan dikirim ulang' : 'tidak ada di cache'}`,
   );
   return found;
 }
@@ -276,6 +299,7 @@ let activeSocket = null;
 let activeSaveCreds = null;
 let isWaConnected = false;
 let isStartingSocket = false;
+let allowAutoReconnect = true;
 let reconnectTimer = null;
 let reconnectAttempts = 0;
 let forceVersionRefreshNext = false;
@@ -325,8 +349,8 @@ function scheduleReconnect(delayMs, { forceRefresh = false } = {}) {
     startWhatsAppBot().catch((err) => {
       reconnectAttempts += 1;
       const retryDelay = computeReconnectDelayMs(reconnectAttempts, 3000);
-      console.error(
-        `⚠️ Gagal menyambungkan ulang bot WhatsApp (${err?.message || err}). Mencoba lagi dalam ${(retryDelay / 1000).toFixed(1)} detik...`,
+      sysLog.error(
+        `Gagal menyambung ulang WhatsApp (${err?.message || err}); coba lagi dalam ${(retryDelay / 1000).toFixed(1)}s`,
       );
       scheduleReconnect(retryDelay, { forceRefresh: true });
     });
@@ -436,7 +460,7 @@ function askQuestion(query) {
 async function resolvePairingPhoneInteractive() {
   while (!cachedPairingPhone) {
     const input = await askQuestion(
-      '\n📱 Masukkan Nomor WhatsApp Bot (contoh: 081234567890): ',
+      '\nNomor WhatsApp bot (08xxx / 628xxx): ',
     );
     const normalized = normalizePhoneDigits(input);
     if (normalized) {
@@ -444,12 +468,12 @@ async function resolvePairingPhoneInteractive() {
       break;
     }
     if (!process.stdin.isTTY) {
-      console.error(
-        '❌ Set variabel PAIRING_PHONE=628xxxxxxxxxx karena terminal tidak interaktif.',
+      sysLog.error(
+        'Set variabel PAIRING_PHONE=628xxxxxxxxxx karena terminal tidak interaktif',
       );
       break;
     }
-    console.log('⚠️ Nomor tidak valid. Gunakan format 08xxx atau 628xxx.');
+    sysLog.warn('Nomor tidak valid; gunakan format 08xxx atau 628xxx');
   }
   return cachedPairingPhone;
 }
@@ -505,7 +529,7 @@ async function healBrokenSession(sock, msg) {
   await sock.authState.keys.set({
     session: Object.fromEntries(sessionIds.map((id) => [id, null])),
   });
-  console.log(`🩹 Sesi enkripsi kontak ${mainUser} direset (${sessionIds.length} file).`);
+  sysLog.info(`Sesi enkripsi kontak ${mainUser} direset (${sessionIds.length} file)`);
 }
 
 function resolveReplyJid(msg) {
@@ -622,7 +646,7 @@ async function ensureBotOwnLid(sock, saveCreds) {
       if (formatted) {
         me.lid = formatted;
         await saveCreds();
-        console.log(`🆔 LID Bot berhasil disinkronkan: ${formatted}`);
+        sysLog.info(`LID bot disinkronkan: ${formatted}`);
       }
     }
   } catch (_) {}
@@ -644,7 +668,7 @@ async function runOneTimeSessionCleanIfNeeded() {
     }
     await fs.promises.writeFile(markerPath, new Date().toISOString());
     if (removed > 0) {
-      console.log(`🧹 Otomatis membersihkan ${removed} file sesi Signal lama yang tidak sinkron (login tetap aman).`);
+      sysLog.info(`Membersihkan ${removed} file sesi Signal lama (login tetap aman)`);
     }
   } catch (_) {}
 }
@@ -699,7 +723,7 @@ async function startWhatsAppBot() {
       printQRInTerminal: false,
       browser: ['Ubuntu', 'Chrome', '20.0.04'],
       connectTimeoutMs: 30_000,
-      keepAliveIntervalMs: 20_000,
+      keepAliveIntervalMs: WA_KEEP_ALIVE_MS,
       retryRequestDelayMs: 500,
       markOnlineOnConnect: false,
       syncFullHistory: false,
@@ -768,20 +792,18 @@ async function startWhatsAppBot() {
             const rawCode = await sock.requestPairingCode(cachedPairingPhone);
             const formattedCode = rawCode?.match(/.{1,4}/g)?.join('-') || rawCode;
             recordBotAction('pairing_code', 'Kode Pairing WhatsApp baru dibuat di Termux.');
-            console.log('\n╔════════════════════════════════════════════════════╗');
-            console.log(`║  🔑 KODE PAIRING WA (${cachedPairingPhone}): ${formattedCode}  `);
-            console.log('╚════════════════════════════════════════════════════╝');
-            console.log('👉 Buka WhatsApp Nomor Bot -> Perangkat Tertaut -> Tautkan Perangkat');
-            console.log('👉 Ketuk "Tautkan dengan nomor telepon saja" lalu masukkan kode 8 digit di atas!\n');
+            sysLog.info(`Kode pairing WA (${cachedPairingPhone}): ${formattedCode}`);
+            sysLog.info('Buka WhatsApp -> Perangkat Tertaut -> Tautkan dengan nomor telepon saja');
           } catch (err) {
             pairingRequestedForCurrentSocket = false;
-            console.error('⚠️ Gagal meminta Pairing Code, mencoba ulang...:', err.message);
+            sysLog.error(`Gagal meminta pairing code: ${err.message}`);
           }
         }
       }
 
       if (connection === 'open') {
         isWaConnected = true;
+        allowAutoReconnect = true;
         reconnectAttempts = 0;
         forceVersionRefreshNext = false;
         lastDisconnectInfo = null;
@@ -790,13 +812,13 @@ async function startWhatsAppBot() {
           'wa_connected',
           `Termux Chatbot WA terhubung${connectedBotNumber ? ` (${connectedBotNumber})` : ''}.`,
         );
-        console.log(`\n✅ Sticko Bot TERHUBUNG ke WhatsApp (Nomor Bot: ${connectedBotNumber || 'aktif'}, WA Web v${version.join('.')})`);
-        console.log(`⏰ Jam aktif layanan: ${commandRouter.getScheduleStatus().activeHoursLabel} (setiap hari)`);
+        sysLog.info(`WhatsApp terhubung (${connectedBotNumber || 'aktif'}, WA Web v${version.join('.')})`);
+        sysLog.info(`Jam aktif layanan: ${commandRouter.getScheduleStatus().activeHoursLabel}`);
         const admins = commandRouter.getAdminNumbers?.() || [];
         if (admins.length > 0) {
-          console.log(`👑 Admin bebas jam aktif: ${admins.map((n) => `+${n}`).join(', ')}`);
+          sysLog.info(`Admin 24/7: ${admins.map((n) => `+${n}`).join(', ')}`);
         }
-        console.log('📋 Perintah aktif: !menu, !sa, !s, !wm, !toimg, !tovid, !togif, !tomp3, !tovn, !smeme, !brat, !status, !sticko\n');
+        sysLog.info('Perintah aktif: !menu, !sa, !s, !wm, !toimg, !tovid, !togif, !tomp3, !tovn, !smeme, !brat, !status, !sticko');
         ensureBotOwnLid(sock, saveCreds).catch(() => {});
         syncAdminLidMappings(sock).catch(() => {});
       } else if (connection === 'close') {
@@ -814,18 +836,20 @@ async function startWhatsAppBot() {
         recordBotAction('wa_disconnected', `Koneksi WhatsApp Termux terputus (${info.reasonLabel}).`);
         const codeLabel = info.statusCode ?? 'network';
         const detail = info.errorMessage ? ` — ${info.errorMessage}` : '';
-        console.log(`⚠️ Koneksi WhatsApp terputus (kode: ${codeLabel}${detail}).`);
-        console.log(`   Penyebab: ${info.reasonLabel}`);
+        sysLog.warn(`Koneksi WhatsApp terputus (kode=${codeLabel}${detail}) - ${info.reasonLabel}`);
         if (info.hint) {
-          console.log(`   Saran   : ${info.hint}`);
+          sysLog.info(`Saran: ${info.hint}`);
         }
         if (info.shouldReconnect) {
-          console.log(
-            `🔄 Menyambung ulang otomatis dalam ${(info.delayMs / 1000).toFixed(1)} detik (percobaan #${reconnectAttempts})...`,
+          allowAutoReconnect = true;
+          sysLog.info(
+            `Menyambung ulang dalam ${(info.delayMs / 1000).toFixed(1)}s (percobaan #${reconnectAttempts})`,
           );
           scheduleReconnect(info.delayMs, {
             forceRefresh: info.forceVersionRefresh,
           });
+        } else {
+          allowAutoReconnect = false;
         }
       }
     });
@@ -844,7 +868,7 @@ async function startWhatsAppBot() {
           const remoteTag = msg?.key?.remoteJid ? ` (${msg.key.remoteJid})` : '';
           const errCode = err?.output?.statusCode || err?.data;
           const codeTag = typeof errCode === 'number' ? ` [code=${errCode}]` : '';
-          console.error(`[IncomingMsgError]${remoteTag}${codeTag}`, err?.message || err);
+          sysLog.error(`Pesan masuk gagal diproses${remoteTag}${codeTag}: ${err?.message || err}`);
         }
       }
     });
@@ -1009,12 +1033,12 @@ const server = http.createServer(async (req, res) => {
           workDir = await createTempWorkDir();
           const audioInPath = path.join(workDir, `in_${i}.${ext}`);
           await fs.promises.writeFile(audioInPath, rawAudioBuffer);
-          // Encode full audio up to MAX_STICKER_DURATION_SECONDS instead of rounding `durationMs`
+          // Encode full audio up to MAX_AUDIO_STICKER_DURATION_SECONDS instead of rounding `durationMs`
           // to whole seconds (which previously truncated the trailing fractional second).
           const { opusBuffer, actualSeconds } = await convertToOpusBuffer(
             audioInPath,
             workDir,
-            MAX_STICKER_DURATION_SECONDS,
+            MAX_AUDIO_STICKER_DURATION_SECONDS,
           );
 
           await mediaSender.sendSoundSticker(activeSocket, effectiveTargetJid, {
@@ -1037,7 +1061,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      console.log(`✅ Terkirim ${sentCount} stiker audio ke ${targetJid.split('@')[0]}`);
+      sysLog.info(`Bridge mengirim ${sentCount} stiker audio -> ${targetJid.split('@')[0]}`);
       recordBotAction(
         'bridge_send',
         `Bot Termux mengirim ${sentCount} stiker audio ke WhatsApp.`,
@@ -1050,7 +1074,7 @@ const server = http.createServer(async (req, res) => {
         message: `${sentCount} stiker audio berhasil dikirim ke WhatsApp Anda! Buka ruang chat dari bot lalu simpan ke Favorit.`,
       });
     } catch (err) {
-      console.error('[BridgeSendError]', err);
+      sysLog.error(`Bridge gagal mengirim: ${err?.message || err}`);
       sendJson(res, 500, {
         ok: false,
         message: `Gagal memproses stiker audio di bot: ${err.message || err}`,
@@ -1076,22 +1100,52 @@ function getLocalLanUrls(port) {
 }
 
 process.on('unhandledRejection', (reason) => {
-  console.error('[UnhandledRejection]', reason?.message || reason);
+  sysLog.error(`UnhandledRejection: ${reason?.message || reason}`);
 });
+
+// Prevent 5s Node default keepAliveTimeout from racing Cloudflare HTTP/2 tunnel reuse
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
 
 server.listen(PORT, '0.0.0.0', () => {
   recordBotAction('server_started', `Server Termux Chatbot WA menyala di port ${PORT}.`);
   const lanUrls = getLocalLanUrls(PORT);
-  console.log(`\n🚀 Sticko Bot & Audio Bridge aktif di port ${PORT} (Mode Login: PAIRING CODE)`);
-  console.log(`   📱 Di HP Termux yang sama : http://127.0.0.1:${PORT}`);
+  sysLog.info(`Server Sticko Bot aktif di port ${PORT} (mode pairing-code)`);
+  sysLog.info(`Akses lokal: http://127.0.0.1:${PORT}`);
   for (const u of lanUrls) {
-    console.log(`   📶 Wi-Fi/Hotspot lokal    : ${u}`);
+    sysLog.info(`Akses LAN: ${u}`);
   }
+  sysLog.info(
+    `Keep-alive: WA ${Math.round(WA_KEEP_ALIVE_MS / 1000)}s` +
+      (NETWORK_PING_MS > 0 ? `, Wi-Fi/Tunnel ${Math.round(NETWORK_PING_MS / 1000)}s` : ''),
+  );
+
+  if (NETWORK_PING_MS > 0) {
+    networkKeepAlive = startNetworkKeepAlive({
+      intervalMs: NETWORK_PING_MS,
+      getPublicUrl: readCurrentPublicUrl,
+      onNetworkDown: () => {
+        sysLog.warn('Koneksi Wi-Fi/internet terputus; menunggu jaringan pulih');
+      },
+      onNetworkRecovered: () => {
+        sysLog.info('Koneksi Wi-Fi/internet pulih kembali');
+        if (allowAutoReconnect && !isWaConnected && !isStartingSocket) {
+          if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          }
+          reconnectAttempts = 0;
+          scheduleReconnect(500);
+        }
+      },
+    });
+  }
+
   startWhatsAppBot().catch((err) => {
     reconnectAttempts += 1;
     const retryDelay = computeReconnectDelayMs(reconnectAttempts, 3000);
-    console.error(
-      `⚠️ Gagal menjalankan bot WhatsApp (${err?.message || err}). Mencoba lagi dalam ${(retryDelay / 1000).toFixed(1)} detik...`,
+    sysLog.error(
+      `Gagal menjalankan bot WhatsApp (${err?.message || err}); coba lagi dalam ${(retryDelay / 1000).toFixed(1)}s`,
     );
     scheduleReconnect(retryDelay, { forceRefresh: true });
   });

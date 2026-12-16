@@ -325,9 +325,9 @@ void main() {
       final changelog = AppUpdateService.parseChangelog(data);
       expect(changelog, isNotEmpty);
       expect(changelog, equals(AppUpdateService.defaultChangelog));
-      expect(changelog.any((e) => e.toLowerCase().contains('sticko 2.0')), isTrue);
-      expect(changelog.any((e) => e.toLowerCase().contains('stiker teks brat')), isTrue);
-      expect(changelog.any((e) => e.toLowerCase().contains('stiker-kartun-1')), isTrue);
+      expect(changelog.any((e) => e.toLowerCase().contains('latar belakang')), isTrue);
+      expect(changelog.any((e) => e.toLowerCase().contains('30 detik')), isTrue);
+      expect(changelog.any((e) => e.toLowerCase().contains('always-on')), isTrue);
       expect(changelog.any((e) => e.toLowerCase().contains('perbaikan')), isTrue);
     });
 
@@ -757,6 +757,49 @@ void main() {
           isFalse,
         );
         expect(cancelCalls, isNotEmpty);
+      },
+    );
+
+    test(
+      'syncBackgroundMonitors and syncTermuxBotBaseline forward prefs & baseline to native JobScheduler',
+      () async {
+        final calls = <Map<String, dynamic>>[];
+        notificationService.setMockHandler((method, arguments) async {
+          calls.add({
+            'method': method,
+            'args': arguments == null ? null : Map<String, dynamic>.from(arguments),
+          });
+          return true;
+        });
+
+        final okMonitors = await notificationService.syncBackgroundMonitors(
+          apkUpdatesEnabled: true,
+          termuxChatbotEnabled: false,
+          quietHoursEnabled: true,
+          manualBridgeUrl: 'http://127.0.0.1:3100',
+        );
+        final okBaseline = await notificationService.syncTermuxBotBaseline(
+          state: 'connected',
+          actionId: 42,
+          withinActiveHours: true,
+        );
+
+        expect(okMonitors, isTrue);
+        expect(okBaseline, isTrue);
+        expect(calls.length, equals(2));
+        expect(calls[0]['method'], equals('syncBackgroundMonitors'));
+        expect(calls[0]['args'], equals({
+          'apkUpdatesEnabled': true,
+          'termuxChatbotEnabled': false,
+          'quietHoursEnabled': true,
+          'manualBridgeUrl': 'http://127.0.0.1:3100',
+        }));
+        expect(calls[1]['method'], equals('syncTermuxBotBaseline'));
+        expect(calls[1]['args'], equals({
+          'state': 'connected',
+          'actionId': 42,
+          'withinActiveHours': true,
+        }));
       },
     );
   });

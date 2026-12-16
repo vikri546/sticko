@@ -22,7 +22,12 @@ export const NEWSLETTER_MEDIA_PATH_MAP = Object.freeze({
   ptt: '/newsletter/newsletter-audio',
   document: '/newsletter/newsletter-document',
 });
-import { cleanupDir, createTempWorkDir, MAX_STICKER_DURATION_SECONDS } from './media.js';
+import { sysLog } from './logger.js';
+import {
+  cleanupDir,
+  createTempWorkDir,
+  MAX_AUDIO_STICKER_DURATION_SECONDS,
+} from './media.js';
 import { isAnimatedWebp } from './webp-exif.js';
 
 const SOUND_AUDIO_SYM = Symbol.for('sticko.soundStickerAudioMessage');
@@ -436,8 +441,8 @@ export function createMediaSender({
         await onBadRequest?.({ sock, jid, nextJid: altJid, stage: 'switch-jid', err: lastErr });
         try {
           const res = await sendFn(altJid, { stripQuote: true });
-          console.warn(
-            `🩹 Pulih dari bad-request (${normJid.split('@')[0]} -> ${altJid.split('@')[0]})`,
+          sysLog.warn(
+            `Pulih dari bad-request (${normJid.split('@')[0]} -> ${altJid.split('@')[0]})`,
           );
           return res;
         } catch (altErr) {
@@ -452,8 +457,8 @@ export function createMediaSender({
           });
           if (preparedAlt) {
             const res = await sendFn(altJid, { stripQuote: true });
-            console.warn(
-              `🩹 Pulih dari bad-request via retry (${altJid.split('@')[0]})`,
+            sysLog.warn(
+              `Pulih dari bad-request via retry (${altJid.split('@')[0]})`,
             );
             return res;
           }
@@ -472,7 +477,7 @@ export function createMediaSender({
       if (preparedSame || hasQuote) {
         try {
           const res = await sendFn(jid, { stripQuote: true });
-          console.warn(`🩹 Pulih dari bad-request via retry (${normJid.split('@')[0]})`);
+          sysLog.warn(`Pulih dari bad-request via retry (${normJid.split('@')[0]})`);
           return res;
         } catch (sameErr) {
           if (!isBadRequestError(sameErr)) throw sameErr;
@@ -484,8 +489,8 @@ export function createMediaSender({
       if (altJid) {
         await onBadRequest?.({ sock, jid, nextJid: altJid, stage: 'switch-jid', err: lastErr });
         const res = await sendFn(altJid, { stripQuote: true });
-        console.warn(
-          `🩹 Pulih dari bad-request (${normJid.split('@')[0]} -> ${altJid.split('@')[0]})`,
+        sysLog.warn(
+          `Pulih dari bad-request (${normJid.split('@')[0]} -> ${altJid.split('@')[0]})`,
         );
         return res;
       }
@@ -562,7 +567,7 @@ export function createMediaSender({
     const audioUpload = await uploadEncryptedMediaAtomic(sock, opusBuffer, 'audio');
     const safeSeconds = Math.min(
       Math.max(Math.ceil(durationSeconds), 1),
-      MAX_STICKER_DURATION_SECONDS,
+      MAX_AUDIO_STICKER_DURATION_SECONDS,
     );
     const contextInfo = buildQuoteContextInfo(jid, quoted);
 
@@ -593,8 +598,8 @@ export function createMediaSender({
       Object.defineProperty(messagePayload, USE_ENVELOPE_SYM, { value: true, enumerable: false });
     }
 
-    console.log(
-      `🎵 Media stiker audio terunggah utuh (webp=${webpBuffer.byteLength}B, opus=${opusBuffer.byteLength}B, durasi=${safeSeconds}s)`,
+    sysLog.info(
+      `Upload stiker audio selesai (webp=${webpBuffer.byteLength}B, opus=${opusBuffer.byteLength}B, durasi=${safeSeconds}s)`,
     );
     return relayTracked(sock, jid, messagePayload, 'SND');
   }
@@ -729,7 +734,7 @@ export function createMediaSender({
     const audioUpload = await uploadNewsletterMediaAtomic(sock, opusBuffer, 'audio', { fetchFn });
     const safeSeconds = Math.min(
       Math.max(Math.ceil(durationSeconds), 1),
-      MAX_STICKER_DURATION_SECONDS,
+      MAX_AUDIO_STICKER_DURATION_SECONDS,
     );
 
     const stickerProto = proto.Message.StickerMessage.fromObject({
@@ -764,8 +769,8 @@ export function createMediaSender({
       Object.defineProperty(messagePayload, USE_ENVELOPE_SYM, { value: true, enumerable: false });
     }
 
-    console.log(
-      `📢 Media stiker audio saluran terunggah (webp=${webpBuffer.byteLength}B, opus=${opusBuffer.byteLength}B, durasi=${safeSeconds}s, handle=${stickerUpload.handle ? 'ok' : 'none'})`,
+    sysLog.info(
+      `Upload stiker audio saluran selesai (webp=${webpBuffer.byteLength}B, opus=${opusBuffer.byteLength}B, durasi=${safeSeconds}s, handle=${stickerUpload.handle ? 'ok' : 'none'})`,
     );
     return sendNewsletterStanza(sock, newsletterJid, messagePayload, {
       mediaType: 'sticker',
@@ -789,7 +794,7 @@ export function createMediaSender({
         react: { text: String(emoji || ''), key: reactKey },
       });
     } catch (err) {
-      console.warn('[ReactionSkipped]', err?.message || err);
+      sysLog.warn(`Reaksi dilewati: ${err?.message || err}`);
       return null;
     }
   }

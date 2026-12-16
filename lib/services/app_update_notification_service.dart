@@ -484,6 +484,72 @@ class AppUpdateNotificationService {
     }
   }
 
+  /// Sync background Android JobScheduler monitors (APK updates & Termux Chatbot WA)
+  /// so status-bar notifications continue working even when the Sticko app is closed.
+  Future<bool> syncBackgroundMonitors({
+    bool? apkUpdatesEnabled,
+    bool? termuxChatbotEnabled,
+    bool? quietHoursEnabled,
+    String? manualBridgeUrl,
+  }) async {
+    if (_mockHandler == null && (kIsWeb || !Platform.isAndroid)) {
+      return false;
+    }
+    final args = <String, dynamic>{
+      'apkUpdatesEnabled': ?apkUpdatesEnabled,
+      'termuxChatbotEnabled': ?termuxChatbotEnabled,
+      'quietHoursEnabled': ?quietHoursEnabled,
+      if (manualBridgeUrl != null) 'manualBridgeUrl': manualBridgeUrl.trim(),
+    };
+    if (args.isEmpty) {
+      final prefs = AppPreferencesService();
+      args['apkUpdatesEnabled'] = prefs.notifApkUpdates;
+      args['termuxChatbotEnabled'] = prefs.notifTermuxChatbot;
+      args['quietHoursEnabled'] = prefs.quietHoursEnabled;
+    }
+    try {
+      if (_mockHandler != null) {
+        await _mockHandler!('syncBackgroundMonitors', args);
+      } else {
+        await _channel.invokeMethod('syncBackgroundMonitors', args);
+      }
+      return true;
+    } catch (e) {
+      debugPrint('[AppUpdateNotificationService] syncBackgroundMonitors error: $e');
+      return false;
+    }
+  }
+
+  /// Sync the latest foreground Termux Chatbot status baseline to native SharedPreferences
+  /// so the background JobService only alerts when state changes or a new action occurs.
+  Future<bool> syncTermuxBotBaseline({
+    required String state,
+    int? actionId,
+    bool? withinActiveHours,
+  }) async {
+    if (_mockHandler == null && (kIsWeb || !Platform.isAndroid)) {
+      return false;
+    }
+    final trimmed = state.trim().toLowerCase();
+    if (trimmed.isEmpty) return false;
+    final args = <String, dynamic>{
+      'state': trimmed,
+      if (actionId != null && actionId > 0) 'actionId': actionId,
+      'withinActiveHours': ?withinActiveHours,
+    };
+    try {
+      if (_mockHandler != null) {
+        await _mockHandler!('syncTermuxBotBaseline', args);
+      } else {
+        await _channel.invokeMethod('syncTermuxBotBaseline', args);
+      }
+      return true;
+    } catch (e) {
+      debugPrint('[AppUpdateNotificationService] syncTermuxBotBaseline error: $e');
+      return false;
+    }
+  }
+
   /// Update or show a determinate Android status bar download progress notification
   /// with a native "Batal" action button for a developer sticker pack download.
   Future<bool> updateDeveloperPackDownloadProgress({
@@ -599,6 +665,11 @@ class AppUpdateNotificationService {
 
     await syncWeeklyNotificationSchedule(
       enabled: prefs.notifWeeklyPacks,
+      quietHoursEnabled: prefs.quietHoursEnabled,
+    );
+    await syncBackgroundMonitors(
+      apkUpdatesEnabled: prefs.notifApkUpdates,
+      termuxChatbotEnabled: prefs.notifTermuxChatbot,
       quietHoursEnabled: prefs.quietHoursEnabled,
     );
 

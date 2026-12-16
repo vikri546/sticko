@@ -1,16 +1,16 @@
 {
-  "latest_version": "2.0.1+11",
+  "latest_version": "2.0.2+12",
   "min_required_version": "1.0.0",
-  "release_tag": "sticko-8",
+  "release_tag": "sticko-9",
   "title": "Pembaruan Sticko Tersedia",
-  "message": "Sticko v2.0.1 telah tersedia dengan desain baru, Stiker Brat, dan paket kurasi terbaru.",
+  "message": "Sticko v2.0.2 telah tersedia dengan notifikasi latar belakang, stiker audio 30 detik, dan stabilitas Chatbot WA.",
   "changelog": [
-    "Fitur: Desain ulang antarmuka Sticko 2.0 di Beranda, Koleksi, Profil, Editor Stiker, Pindai Duplikat, dan Modal Pembaruan",
-    "Fitur: Pembuatan Stiker Teks Brat (di aplikasi & perintah !brat Chatbot WA) serta opsi ganti logo aplikasi",
-    "Fitur: 3 paket developer baru (Stiker-Kartun-1, Stiker-Gif-1, Stiker-Gif-2) dengan unduh manual berprogres & auto-crop 1:1",
-    "Fitur: Pindai Stiker Duplikat offline, halaman Sosmed & Support Me, tombol Channel WA Sticko, dan cek update latar belakang",
-    "Perbaikan: Editor stiker (Fit/Penuh/Bulat, zoom presisi, drag teks), ikon notifikasi bilah status release, serta stabilitas Chatbot WA"
+    "Fitur: Notifikasi bilah status latar belakang untuk pembaruan APK & status/aksi Termux Chatbot WA tanpa perlu membuka aplikasi",
+    "Fitur: Dukungan stiker audio hingga 30 detik (!sa & !postch) pada Chatbot WA dengan kualitas WebP tinggi dan sinkronisasi A/V presisi",
+    "Fitur: Stabilitas Always-On Termux (keep-alive WebSocket/tunnel, auto-restart cloudflared & bot, skrip anti-sleep Android, dan log bersih)",
+    "Fitur: Info Channel WhatsApp Sticko pada respons Chatbot WA serta pembaruan dokumentasi Sticko 2.0",
+    "Perbaikan: Pemindahan konfigurasi admin bot ke .env serta sinkronisasi baseline notifikasi agar bebas duplikat"
   ],
-  "apk_url": "https://github.com/vikri546/sticko/releases/download/sticko-8/sticko-app-2.0.1.apk",
+  "apk_url": "https://github.com/vikri546/sticko/releases/download/sticko-9/sticko-app-2.0.2.apk",
   "is_force_update": false
 }

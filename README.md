@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="lib/images/sticko-app.png" width="88" alt="Sticko Logo" />
+<img src="lib/images/sticko-app-v2.png" width="88" alt="Sticko 2.0 Logo" />
 
 <h1>Sticko</h1>
 
-<p>Custom WhatsApp sticker maker for Android, built with Flutter and a native Kotlin bridge.</p>
+<p>Custom WhatsApp sticker maker, curated pack hub, and audio-sticker companion for Android, built with Flutter and a native Kotlin bridge.</p>
 
 <p>
-  <a href="https://github.com/vikri546/sticko/releases/latest"><img src="https://img.shields.io/github/v/release/vikri546/sticko?include_prereleases&style=flat-square&label=Release&color=128C7E" alt="Latest Release" /></a>
-  <a href="https://github.com/vikri546/sticko/releases"><img src="https://img.shields.io/github/downloads/vikri546/sticko/total?style=flat-square&label=Downloads&color=F09A06" alt="Total Downloads" /></a>
+  <a href="https://github.com/vikri546/sticko/releases/latest"><img src="https://img.shields.io/github/v/release/vikri546/sticko?include_prereleases&style=flat-square&label=Release&color=111827" alt="Latest Release" /></a>
+  <a href="https://github.com/vikri546/sticko/releases"><img src="https://img.shields.io/github/downloads/vikri546/sticko/total?style=flat-square&label=Downloads&color=374151" alt="Total Downloads" /></a>
   <a href="https://www.android.com"><img src="https://img.shields.io/badge/Platform-Android-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Platform Android" /></a>
   <a href="https://flutter.dev"><img src="https://img.shields.io/badge/Flutter-Framework-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter" /></a>
   <a href="https://dart.dev"><img src="https://img.shields.io/badge/Dart-%3E%3D3.11.0-0175C2?style=flat-square&logo=dart&logoColor=white" alt="Dart >= 3.11.0" /></a>
@@ -17,12 +17,13 @@
 
 <p>
   <a href="#download">Download</a> &middot;
+  <a href="#whats-new-in-v202">What's New</a> &middot;
   <a href="#features">Features</a> &middot;
   <a href="#preview">Preview</a> &middot;
+  <a href="#whatsapp-chatbot">WhatsApp Bot</a> &middot;
   <a href="#tech-stack">Tech Stack</a> &middot;
   <a href="#getting-started">Getting Started</a> &middot;
-  <a href="#project-structure">Structure</a> &middot;
-  <a href="https://github.com/vikri546/sticko/issues">Issues</a>
+  <a href="#project-structure">Structure</a>
 </p>
 
 </div>
@@ -31,56 +32,59 @@
 
 ## Download
 
-Download the latest APK directly from [GitHub Releases](https://github.com/vikri546/sticko/releases/latest) or inspect release metadata in [`version.json`](version.json).
+Download the latest APK (`v2.0.2+12` / `sticko-9`) directly from [GitHub Releases](https://github.com/vikri546/sticko/releases/latest), follow daily audio stickers and release announcements on the [Sticko WhatsApp Channel](https://whatsapp.com/channel/0029VbAljqF90x2s4eNaCk0A), or inspect release metadata in [`version.json`](version.json).
+
+## What's New in v2.0.2
+
+- **Background Status Bar Notifications:** Native Android `JobScheduler` monitors both APK updates and Termux WhatsApp Chatbot status/actions automatically without opening Sticko, surviving reboots and respecting notification toggles and quiet hours.
+- **30-Second Sound Stickers & Termux Always-On:** WhatsApp Chatbot supports sound stickers (`!sa` and `!postch`) up to 30 seconds with frame-accurate A/V sync, higher-quality adaptive WebP encoding, structured terminal logs, `.env` admin security, and auto-restarting Termux keep-alive scripts.
+- **Sticko 2.0 Interface & 4 Pack Types:** Monochrome editorial UI across Home, Collection, Sticker Editor, Duplicate Scanner, Profile, and OTA Update dialog, supporting **Static**, **Animated** (`GIF`), **Audio** (`MP4`), and **Brat** (`1:1` text-style) packs plus an in-app launcher logo switcher.
+- **On-Demand Curated Developer Packs & Offline Duplicate Scanner:** Browse and download curated packs (`Stiker-Kucing-1`, `Stiker-Anime-1`, `Stiker-Kartun-1`, `Stiker-Gif-1`, `Stiker-Gif-2`) with auto `1:1` crop and progress bar controls, plus offline visual duplicate scanning.
 
 ## Features
 
-- **Static & Animated Stickers:** Converts images and animated `.gif` files (up to 10s) into compliant 512x512 WebP assets following the [WhatsApp Stickers Protocol](https://github.com/WhatsApp/stickers).
-- **Sticker Studio & Ordering:** Canvas controls for framing, rotation, mirroring, zoom, meme text, and drag-and-drop pack sorting.
+- **Sticker Studio & Editor:** Framing modes (`Fit`, `Fill`, `Circle`), precision zoom, rotation, mirroring, draggable text overlays, and drag-and-drop pack ordering.
+- **Smart Categories & Hashtags:** 16 built-in categories plus custom tags with pack-level tag syncing and instant filtering across Home and Collection.
 - **Multi-Client WhatsApp Export:** Native Android chooser via [`StickerContentProvider`](android/app/src/main/kotlin/com/pkri/sticko/StickerContentProvider.kt) supporting WhatsApp, WhatsApp Business, Dual Apps, and cloned clients.
-- **Backup & Maintenance:** Cross-pack duplicate detection, local ZIP archive backup/restore, and cache cleanup.
-- **OTA App Updates:** Automated version checks, changelog previews, and status-bar APK downloads powered by [GitHub Releases](https://github.com/vikri546/sticko/releases).
+- **Audio Sticker & WhatsApp Services:** Built-in bridge to the self-hosted [Sticko WhatsApp Chatbot](bot/sticko-audio-bot/README.md) with automatic connection status notifications and direct access to the Sticko WhatsApp Channel.
+- **Backup, Maintenance & OTA Updates:** Local ZIP archive backup/restore, cache cleanup, creator social/support hub, and status-bar APK downloads powered by [GitHub Releases](https://github.com/vikri546/sticko/releases).
 
 ## Preview
 
-### Sticker Creation & Pack Studio
+### Home, Curated Packs & Pack Details
 
-| Explore | Pack Workspace | Batch WebP Import (30x) | Pack Ready (30/30) |
-| :---: | :---: | :---: | :---: |
-| <img src="lib/images/assets/Screenshot_2026-11-14-06-56-48-801_com.pkri.sticko-edit.jpg" width="185" alt="Explore Screen" /> | <img src="lib/images/assets/Screenshot_2026-11-14-06-57-47-721_com.pkri.sticko-edit.jpg" width="185" alt="Pack Workspace" /> | <img src="lib/images/assets/Screenshot_2026-11-14-07-01-40-909_com.pkri.sticko-edit.jpg" width="185" alt="Batch WebP Import" /> | <img src="lib/images/assets/Screenshot_2026-11-14-07-02-51-475_com.pkri.sticko-edit.jpg" width="185" alt="Pack Ready" /> |
-
-| Create Pack Dialog | Media Source Picker | Export Confirmation |
+| Home & Featured Slider | Curated Developer Packs | Developer Pack Sheet |
 | :---: | :---: | :---: |
-| <img src="lib/images/assets/Screenshot_2026-11-14-06-57-27-478_com.pkri.sticko-edit.jpg" width="210" alt="Create Pack Dialog" /> | <img src="lib/images/assets/Screenshot_2026-11-14-06-57-59-561_com.pkri.sticko-edit.jpg" width="210" alt="Media Source Picker" /> | <img src="lib/images/assets/Screenshot_2026-11-14-07-03-47-744_com.pkri.sticko-edit.jpg" width="210" alt="Export Confirmation" /> |
+| <img src="lib/images/assets-2/IMG_20261216_132537.jpg" width="220" alt="Home and Featured Slider" /> | <img src="lib/images/assets-2/IMG_20261216_132601.jpg" width="220" alt="Curated Developer Packs" /> | <img src="lib/images/assets-2/IMG_20261216_132802.jpg" width="220" alt="Developer Pack Detail Sheet" /> |
 
-### Multi-Client Export & WhatsApp Integration
+### Collection, Pack Creation & Categories
 
-| WhatsApp & Business Chooser | Original & Dual App Chooser | Shared Pack Card |
+| Collection Workspace | Create Pack Modal (4 Types) | All Categories & Custom Tags |
 | :---: | :---: | :---: |
-| <img src="lib/images/assets/Screenshot_2026-11-14-07-03-06-385_com.android.intentresolver-edit.jpg" width="210" alt="WhatsApp Business Chooser" /> | <img src="lib/images/assets/Screenshot_2026-11-14-07-03-16-985_com.miui.securitycore-edit.jpg" width="210" alt="Dual App Chooser" /> | <img src="lib/images/assets/Screenshot_2026-11-14-07-05-17-358_com.whatsapp-edit.jpg" width="210" alt="Shared Pack Card" /> |
+| <img src="lib/images/assets-2/IMG_20261216_132635.jpg" width="220" alt="Collection Workspace" /> | <img src="lib/images/assets-2/IMG_20261216_132919.jpg" width="220" alt="Create Pack Modal" /> | <img src="lib/images/assets-2/IMG_20261216_132858.jpg" width="220" alt="All Categories and Hashtags" /> |
 
-| WhatsApp Import Prompt | Sticker Keyboard Tray | Stickers in Chat |
+### Category Gallery, WhatsApp Services & Personalization
+
+| Category Sticker Feed | Profile & WhatsApp Services | Help Center & App Icon Switcher |
 | :---: | :---: | :---: |
-| <img src="lib/images/assets/Screenshot_2026-11-14-07-03-36-440_com.whatsapp-edit.jpg" width="210" alt="WhatsApp Import Prompt" /> | <img src="lib/images/assets/Screenshot_2026-11-14-07-05-43-891_com.whatsapp-edit.jpg" width="210" alt="Sticker Keyboard Tray" /> | <img src="lib/images/assets/Screenshot_2026-11-14-07-07-01-747_com.whatsapp-edit.jpg" width="210" alt="Stickers in Chat" /> |
+| <img src="lib/images/assets-2/IMG_20261216_133217.jpg" width="220" alt="Category Sticker Feed" /> | <img src="lib/images/assets-2/IMG_20261216_132655.jpg" width="220" alt="Profile and WhatsApp Services" /> | <img src="lib/images/assets-2/IMG_20261216_132709.jpg" width="220" alt="Help Center and App Logo Switcher" /> |
 
-### Account, Releases & Utilities
+## WhatsApp Chatbot
 
-| Creator Collection | Account Overview | Utilities & Social Links |
-| :---: | :---: | :---: |
-| <img src="lib/images/assets/Screenshot_2026-11-14-09-12-39-093_com.pkri.sticko-edit.jpg" width="210" alt="Creator Collection" /> | <img src="lib/images/assets/Screenshot_2026-11-14-09-12-49-531_com.pkri.sticko-edit.jpg" width="210" alt="Account Overview" /> | <img src="lib/images/assets/Screenshot_2026-11-14-09-13-08-088_com.pkri.sticko-edit.jpg" width="210" alt="Utilities and Links" /> |
+Sticko includes an optional self-hosted WhatsApp sticker & media studio bot under [`bot/sticko-audio-bot/`](bot/sticko-audio-bot/README.md) (Node.js + Baileys + FFmpeg):
 
-| Edit Creator Profile | APK Update History | Cloud & ZIP Backup |
-| :---: | :---: | :---: |
-| <img src="lib/images/assets/Screenshot_2026-11-14-09-13-28-213_com.pkri.sticko-edit.jpg" width="210" alt="Edit Creator Profile" /> | <img src="lib/images/assets/Screenshot_2026-11-14-09-13-57-414_com.pkri.sticko-edit.jpg" width="210" alt="APK Update History" /> | <img src="lib/images/assets/Screenshot_2026-11-14-09-14-19-289_com.pkri.sticko-edit.jpg" width="210" alt="Cloud Backup and ZIP Restore" /> |
+- Supports **sound stickers up to 30 seconds** (`!sa`), **static/animated stickers up to 15 seconds** (`!s`), brat text stickers (`!brat`), meme stickers (`!smeme`), watermark editing (`!wm`), and media conversion (`!toimg`, `!tovid`, `!togif`, `!tomp3`, `!tovn`).
+- Pairs via an 8-digit Pairing Code (no QR required) and includes Termux Always-On keep-alive and auto-restart scripts.
 
 ## Tech Stack
 
 | Layer | Technology |
 | --- | --- |
 | Framework | [Flutter](https://flutter.dev) ([Dart](https://dart.dev) `>=3.11.0`) |
-| Native Android | [Kotlin](https://kotlinlang.org) (`MethodChannel`, [`MainActivity`](android/app/src/main/kotlin/com/pkri/sticko/MainActivity.kt), [`StickerContentProvider`](android/app/src/main/kotlin/com/pkri/sticko/StickerContentProvider.kt)) |
+| Native Android | [Kotlin](https://kotlinlang.org) (`MethodChannel`, [`MainActivity`](android/app/src/main/kotlin/com/pkri/sticko/MainActivity.kt), [`StickerContentProvider`](android/app/src/main/kotlin/com/pkri/sticko/StickerContentProvider.kt), [`BackgroundUpdateCheckJobService`](android/app/src/main/kotlin/com/pkri/sticko/BackgroundUpdateCheckJobService.kt)) |
 | Media & Archives | [`image`](https://pub.dev/packages/image), [`image_picker`](https://pub.dev/packages/image_picker), [`file_picker`](https://pub.dev/packages/file_picker), [`archive`](https://pub.dev/packages/archive) |
 | Utilities | [`permission_handler`](https://pub.dev/packages/permission_handler), [`open_filex`](https://pub.dev/packages/open_filex), [`url_launcher`](https://pub.dev/packages/url_launcher), [`crypto`](https://pub.dev/packages/crypto) |
+| Companion Bot | [Node.js](https://nodejs.org) (`>=18`), [Baileys](https://github.com/WhiskeySockets/Baileys), [FFmpeg](https://ffmpeg.org) |
 
 ## Getting Started
 
@@ -114,13 +118,15 @@ flutter build apk --release
 
 ```text
 sticko/
-├── android/app/src/main/kotlin/com/pkri/sticko/  # Native Kotlin bridge & ContentProvider
+├── android/app/src/main/kotlin/com/pkri/sticko/  # Native Kotlin bridge, ContentProvider & background update JobService
 ├── assets/config/                                 # Optional creator links template
+├── bot/sticko-audio-bot/                          # Self-hosted WhatsApp Sticker & Audio Bot + HTTP bridge
 ├── lib/
-│   ├── config/                                    # Runtime configuration loaders
-│   ├── images/                                    # App icons, backgrounds & showcase assets
-│   ├── services/                                  # Pack management, WebP processing, OTA updates
-│   └── ui/                                        # Screens and reusable widgets
-├── test/                                          # Unit and widget tests
-└── version.json                                   # Remote release & changelog manifest
+│   ├── config/                                    # Curated developer packs & runtime configuration loaders
+│   ├── images/                                    # App icons, templates & README showcase screenshots (assets-2)
+│   ├── services/                                  # Pack management, WebP/Brat/duplicate processing, OTA updates
+│   └── ui/                                        # Sticko 2.0 screens and reusable widgets
+├── test/                                          # Flutter unit and widget tests
+├── audio_bot_server.json                          # Active WhatsApp audio-bot bridge manifest
+└── version.json                                   # Remote release & changelog manifest (v2.0.2+12)
 ```

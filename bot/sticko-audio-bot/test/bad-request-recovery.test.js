@@ -147,7 +147,7 @@ test('createMediaSender recovers sendText from @lid bad-request by falling back 
   const sender = createMediaSender({
     rememberSentMessage: () => {},
     resolveFallbackJid: (jid) =>
-      jid === '236271033172081@lid' ? '6283875674383@s.whatsapp.net' : null,
+      jid === '236271033172081@lid' ? '6289900001111@s.whatsapp.net' : null,
     onBadRequest: async (ev) => {
       events.push(ev.stage);
       return true;
@@ -171,10 +171,10 @@ test('createMediaSender recovers sendText from @lid bad-request by falling back 
   };
   const sent = await sender.sendText(sock, '236271033172081@lid', 'Halo', { quoted: quotedMsg });
 
-  assert.equal(sent.key.remoteJid, '6283875674383@s.whatsapp.net');
+  assert.equal(sent.key.remoteJid, '6289900001111@s.whatsapp.net');
   assert.deepEqual(calls, [
     { jid: '236271033172081@lid', hasQuoted: true },
-    { jid: '6283875674383@s.whatsapp.net', hasQuoted: false },
+    { jid: '6289900001111@s.whatsapp.net', hasQuoted: false },
   ]);
   assert.deepEqual(events, ['switch-jid']);
 });

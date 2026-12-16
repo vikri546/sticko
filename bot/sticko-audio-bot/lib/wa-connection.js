@@ -248,3 +248,118 @@ export function classifyDisconnect(
     hint: null,
   };
 }
+
+export const DEFAULT_WA_KEEP_ALIVE_MS = 15_000;
+export const DEFAULT_NETWORK_PING_MS = 45_000;
+export const DEFAULT_KEEP_ALIVE_PROBE_URL = 'https://connectivitycheck.gstatic.com/generate_204';
+
+export function resolveKeepAliveIntervalMs(
+  raw,
+  fallback = DEFAULT_WA_KEEP_ALIVE_MS,
+  { minMs = 10_000, maxMs = 60_000 } = {},
+) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+  return Math.min(maxMs, Math.max(minMs, Math.round(parsed)));
+}
+
+/**
+ * Lightweight periodic network + Cloudflare Tunnel heartbeat.
+ * Keeps Android Wi-Fi radio and router NAT entries warm during screen-off sleep
+ * and triggers fast WhatsApp socket recovery as soon as connectivity returns.
+ */
+export function startNetworkKeepAlive({
+  intervalMs = DEFAULT_NETWORK_PING_MS,
+  probeUrl = DEFAULT_KEEP_ALIVE_PROBE_URL,
+  timeoutMs = 5000,
+  fetchImpl = globalThis.fetch,
+  getPublicUrl = null,
+  onNetworkDown = null,
+  onNetworkRecovered = null,
+} = {}) {
+  if (!Number.isFinite(intervalMs) || intervalMs <= 0 || typeof fetchImpl !== 'function') {
+    return { stop() {}, tick: async () => ({ ok: true, skipped: true }) };
+  }
+
+  let stopped = false;
+  let running = false;
+  let consecutiveFailures = 0;
+  let wasOffline = false;
+
+  async function probe(url) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    timer?.unref?.();
+    try {
+      const res = await fetchImpl(url, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controller?.signal,
+      });
+      res?.body?.cancel?.().catch?.(() => {});
+      return Boolean(res && res.status >= 200 && res.status < 500);
+    } catch (_) {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function tick() {
+    if (stopped || running) return { ok: true, skipped: true };
+    running = true;
+    try {
+      const netOk = await probe(probeUrl);
+      if (stopped) return { ok: netOk, tunnelOk: null, consecutiveFailures };
+      let tunnelOk = null;
+      const publicUrl =
+        typeof getPublicUrl === 'function' ? String(getPublicUrl() || '').trim() : '';
+      if (netOk && /^https?:\/\//i.test(publicUrl)) {
+        const statusUrl = `${publicUrl.replace(/\/+$/, '')}/api/status`;
+        tunnelOk = await probe(statusUrl);
+      }
+      if (stopped) return { ok: netOk, tunnelOk, consecutiveFailures };
+
+      if (netOk) {
+        const recovered = wasOffline;
+        consecutiveFailures = 0;
+        wasOffline = false;
+        if (recovered && typeof onNetworkRecovered === 'function') {
+          try {
+            onNetworkRecovered({ tunnelOk });
+          } catch (_) {}
+        }
+      } else {
+        consecutiveFailures += 1;
+        if (!wasOffline && consecutiveFailures >= 2) {
+          wasOffline = true;
+          if (typeof onNetworkDown === 'function') {
+            try {
+              onNetworkDown({ consecutiveFailures });
+            } catch (_) {}
+          }
+        }
+      }
+
+      return { ok: netOk, tunnelOk, consecutiveFailures };
+    } finally {
+      running = false;
+    }
+  }
+
+  const timer = setInterval(() => {
+    tick().catch(() => {});
+  }, intervalMs);
+  if (typeof timer.unref === 'function') {
+    timer.unref();
+  }
+
+  return {
+    tick,
+    stop() {
+      stopped = true;
+      clearInterval(timer);
+    },
+  };
+}

@@ -8,10 +8,12 @@ import {
   convertToOpusBuffer,
   convertVideoToAnimatedWebpBuffer,
   createTempWorkDir,
+  MAX_AUDIO_STICKER_DURATION_SECONDS,
   MAX_STICKER_DURATION_SECONDS,
   probeMediaInfo,
 } from '../lib/media.js';
 import { injectStickerExif, isAnimatedWebp } from '../lib/webp-exif.js';
+import { sysLog } from '../lib/logger.js';
 import { parseWatermarkArgs, resolveTargetMedia } from './media-studio.js';
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -270,10 +272,10 @@ export const channelStudioCommands = [
           ].join('\n'),
           { quoted: msg },
         );
-        console.log(`[!setch] Saluran default diset -> ${resolved.jid} (${resolved.name})`);
+        sysLog.info(`!setch saluran default diset -> ${resolved.jid} (${resolved.name})`);
         return 'ok';
       } catch (err) {
-        console.error('[Cmd:setch]', err?.message || err);
+        sysLog.error(`!setch gagal: ${err?.message || err}`);
         await sender.sendText(
           sock,
           replyJid,
@@ -312,7 +314,7 @@ export const channelStudioCommands = [
           replyJid,
           formatUsageGuide(
             'POST STIKER KE SALURAN',
-            `Kirim atau balas video bersuara (maks ${MAX_STICKER_DURATION_SECONDS} detik), foto, atau stiker lalu ketik:`,
+            `Kirim atau balas video bersuara (maks ${MAX_AUDIO_STICKER_DURATION_SECONDS} detik), video tanpa suara (maks ${MAX_STICKER_DURATION_SECONDS} detik), foto, atau stiker lalu ketik:`,
             [
               '`!postch` (memakai saluran dari `!setch`)',
               '`!postch https://whatsapp.com/channel/0029VaXXXXXX`',
@@ -344,13 +346,13 @@ export const channelStudioCommands = [
 
       if (target.kind === 'video') {
         const declaredSeconds = Number(target.info?.seconds || 0);
-        if (declaredSeconds > MAX_STICKER_DURATION_SECONDS + 1) {
+        if (declaredSeconds > MAX_AUDIO_STICKER_DURATION_SECONDS + 1) {
           await sender.sendText(
             sock,
             replyJid,
             formatNotice(
               'PERHATIAN',
-              `Durasi video (${declaredSeconds} detik) melebihi batas maksimal ${MAX_STICKER_DURATION_SECONDS} detik untuk stiker.`,
+              `Durasi video (${declaredSeconds} detik) melebihi batas maksimal ${MAX_AUDIO_STICKER_DURATION_SECONDS} detik untuk stiker audio.`,
             ),
             { quoted: msg },
           );
@@ -372,13 +374,16 @@ export const channelStudioCommands = [
 
         if (target.kind === 'video') {
           const info = await probeMediaInfo(inputPath);
-          if (info.duration > MAX_STICKER_DURATION_SECONDS + 1.2) {
+          const videoMaxSeconds = info.hasAudio
+            ? MAX_AUDIO_STICKER_DURATION_SECONDS
+            : MAX_STICKER_DURATION_SECONDS;
+          if (info.duration > videoMaxSeconds + 1.2) {
             await sender.sendText(
               sock,
               replyJid,
               formatNotice(
                 'PERHATIAN',
-                `Durasi video (${Math.ceil(info.duration)} detik) melebihi batas maksimal ${MAX_STICKER_DURATION_SECONDS} detik.`,
+                `Durasi video (${Math.ceil(info.duration)} detik) melebihi batas maksimal ${videoMaxSeconds} detik.`,
               ),
               { quoted: msg },
             );
@@ -386,9 +391,15 @@ export const channelStudioCommands = [
           }
 
           if (info.hasAudio) {
+            const syncedMaxSeconds =
+              info.videoDuration > 0
+                ? Math.min(info.videoDuration, MAX_AUDIO_STICKER_DURATION_SECONDS)
+                : MAX_AUDIO_STICKER_DURATION_SECONDS;
             const [rawWebp, { opusBuffer, actualSeconds }] = await Promise.all([
-              convertVideoToAnimatedWebpBuffer(inputPath, workDir),
-              convertToOpusBuffer(inputPath, workDir, MAX_STICKER_DURATION_SECONDS),
+              convertVideoToAnimatedWebpBuffer(inputPath, workDir, {
+                maxSeconds: syncedMaxSeconds,
+              }),
+              convertToOpusBuffer(inputPath, workDir, syncedMaxSeconds),
             ]);
             const webpBuffer = injectStickerExif(rawWebp, wm);
             postedMsgId = await sender.sendSoundStickerToNewsletter(sock, channel.jid, {
@@ -437,17 +448,17 @@ export const channelStudioCommands = [
           ].join('\n'),
           { quoted: msg },
         );
-        console.log(`[!postch] ${sentKind} terkirim ke ${channel.jid} (id=${postedMsgId})`);
+        sysLog.info(`!postch ${sentKind} terkirim -> ${channel.jid} (id=${postedMsgId})`);
         return 'ok';
       } catch (err) {
-        console.error('[Cmd:postch]', err?.message || err);
+        sysLog.error(`!postch gagal: ${err?.message || err}`);
         await sender.sendText(
           sock,
           replyJid,
           formatNotice(
             'GAGAL MENGIRIM KE SALURAN',
             err?.message ||
-              `Pastikan nomor bot adalah Admin Saluran dan media valid (maks ${MAX_STICKER_DURATION_SECONDS} detik untuk video).`,
+              `Pastikan nomor bot adalah Admin Saluran dan media valid (maks ${MAX_AUDIO_STICKER_DURATION_SECONDS} detik untuk stiker audio).`,
           ),
           { quoted: msg },
         );

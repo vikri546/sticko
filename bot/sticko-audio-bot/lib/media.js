@@ -4,14 +4,19 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { extractAnimatedWebpFrames, isAnimatedWebp } from './webp-exif.js';
+import { sysLog } from './logger.js';
 
 const execFileAsync = promisify(execFile);
 
-// Reserve ~2–4 KB headroom below WhatsApp's 100 KB / 500 KB limits so EXIF injection never exceeds limits
+// Reserve ~2–4 KB headroom below WhatsApp's limits so EXIF injection never exceeds limits
 const STATIC_STICKER_MAX_BYTES = 98 * 1024;
 const ANIMATED_STICKER_MAX_BYTES = 496 * 1024;
+// Direct bot-sent 16–30s audio stickers use ~920 KB (within WhatsApp's ~800–950 KB bot tolerance
+// under 1 MB) so 30s clips preserve smooth FPS and sharp detail instead of heavy macro-blocking.
+export const LONG_AUDIO_STICKER_MAX_BYTES = 920 * 1024;
 export const MAX_STICKER_DURATION_SECONDS = 15;
-const FFMPEG_TIMEOUT_MS = 90_000;
+export const MAX_AUDIO_STICKER_DURATION_SECONDS = 30;
+const FFMPEG_TIMEOUT_MS = 120_000;
 
 const FONT_CANDIDATES = [
   process.env.STICKO_FONT_PATH,
@@ -90,12 +95,16 @@ export async function probeMediaInfo(filePath) {
     const data = JSON.parse(String(stdout || '{}'));
     const videoStream = (data.streams || []).find((s) => s.codec_type === 'video');
     const audioStream = (data.streams || []).find((s) => s.codec_type === 'audio');
+    const videoDuration = parseFloat(videoStream?.duration || '0');
+    const audioDuration = parseFloat(audioStream?.duration || '0');
     const duration = parseFloat(data.format?.duration || videoStream?.duration || audioStream?.duration || '0');
     const avgFps = parseFrameRateFraction(videoStream?.avg_frame_rate);
     const rFps = parseFrameRateFraction(videoStream?.r_frame_rate);
     const fps = avgFps > 0 && avgFps <= 240 ? avgFps : (rFps > 0 && rFps <= 240 ? rFps : 0);
     return {
       duration: Number.isFinite(duration) && duration > 0 ? duration : 0,
+      videoDuration: Number.isFinite(videoDuration) && videoDuration > 0 ? videoDuration : 0,
+      audioDuration: Number.isFinite(audioDuration) && audioDuration > 0 ? audioDuration : 0,
       width: Number(videoStream?.width || 0),
       height: Number(videoStream?.height || 0),
       fps,
@@ -103,7 +112,16 @@ export async function probeMediaInfo(filePath) {
       hasAudio: Boolean(audioStream),
     };
   } catch (_) {
-    return { duration: 0, width: 0, height: 0, fps: 0, hasVideo: false, hasAudio: false };
+    return {
+      duration: 0,
+      videoDuration: 0,
+      audioDuration: 0,
+      width: 0,
+      height: 0,
+      fps: 0,
+      hasVideo: false,
+      hasAudio: false,
+    };
   }
 }
 
@@ -111,10 +129,13 @@ export async function probeAudioDurationSeconds(
   filePath,
   fallbackSeconds = 5,
   maxSeconds = MAX_STICKER_DURATION_SECONDS,
+  tailPadSeconds = 0,
 ) {
   const info = await probeMediaInfo(filePath);
   const raw = info.duration > 0 ? info.duration : fallbackSeconds;
-  return Math.min(Math.max(Math.ceil(raw), 1), maxSeconds);
+  const effectiveRaw = tailPadSeconds > 0 ? Math.max(raw - tailPadSeconds, 0.1) : raw;
+  const maxInt = Math.max(Math.ceil(Number(maxSeconds) || MAX_STICKER_DURATION_SECONDS), 1);
+  return Math.min(Math.max(Math.ceil(effectiveRaw), 1), maxInt);
 }
 
 export async function convertToOpusBuffer(
@@ -124,14 +145,17 @@ export async function convertToOpusBuffer(
   { tailPadSeconds = 0.25 } = {},
 ) {
   const outPath = path.join(workDir, `sound_${Date.now()}_${Math.floor(Math.random() * 10000)}.ogg`);
-  const clampedMax = Math.min(Math.max(Number(maxSeconds) || MAX_STICKER_DURATION_SECONDS, 1), 300);
+  const clampedMax = Math.min(Math.max(Number(maxSeconds) || MAX_STICKER_DURATION_SECONDS, 0.5), 300);
   const safeTailPad = Math.min(Math.max(Number(tailPadSeconds) || 0, 0), 1);
-  // Keep a small trailing silence cushion (default 250ms, ~20 bytes in VBR Opus) so WhatsApp
-  // Android's Ogg Opus player teardown never clips the final word/beat of a sound sticker.
+  // Align audio timeline to t=0, trim real audio at exact `clampedMax` (matching video), then append
+  // pure trailing silence cushion (250ms) so WhatsApp Opus teardown never clips the final word/beat
+  // and audio never overruns the video cut.
+  const trimEnd = Number(clampedMax.toFixed(3));
+  const baseAudioFilter = `aresample=async=1:first_pts=0,atrim=0:${trimEnd},asetpts=PTS-STARTPTS`;
   const audioFilter =
     safeTailPad > 0
-      ? `aresample=async=1:first_pts=0,apad=pad_dur=${safeTailPad}`
-      : 'aresample=async=1:first_pts=0';
+      ? `${baseAudioFilter},apad=pad_dur=${safeTailPad}`
+      : baseAudioFilter;
   const encodeLimit = Number((clampedMax + safeTailPad).toFixed(3));
   await runBin('ffmpeg', [
     '-y',
@@ -148,12 +172,14 @@ export async function convertToOpusBuffer(
     audioFilter,
     '-c:a',
     'libopus',
+    '-application',
+    'audio',
     '-ac',
     '1',
     '-ar',
     '48000',
     '-b:a',
-    '32k',
+    '48k',
     '-vbr',
     'on',
     '-page_duration',
@@ -175,7 +201,12 @@ export async function convertToOpusBuffer(
   ) {
     throw new Error('Hasil konversi audio Ogg Opus kosong atau tidak valid.');
   }
-  const actualSeconds = await probeAudioDurationSeconds(outPath, clampedMax, clampedMax);
+  const actualSeconds = await probeAudioDurationSeconds(
+    outPath,
+    clampedMax,
+    clampedMax,
+    safeTailPad,
+  );
   return { opusBuffer: buf, actualSeconds, outPath };
 }
 
@@ -353,21 +384,22 @@ async function encodeAnimatedStickerPass({
     `sticker_${Math.round(fps)}fps_${scale}_${q}_${Date.now()}_${Math.floor(Math.random() * 1000)}.webp`,
   );
   // Always preserve full 512px display size (never shrink into a small floating box with thick padding).
-  // Use `bgra`/`rgba` + `accurate_rnd+full_chroma_int` so BT.709 videos never suffer BT.601 color shift,
-  // and `bicubic` (not blurry `bilinear`) when gentle fallback downscale is needed for ultra-dense clips.
+  // Use `fps=...:start_time=0:round=near` so video PTS starts at exact t=0 matching audio `first_pts=0`,
+  // and `bgra`/`rgba` + `accurate_rnd+full_chroma_int` so BT.709 videos never suffer BT.601 color shift.
+  const fpsFilter = `fps=${fps}:start_time=0:round=near`;
   const crispFlags = 'lanczos+accurate_rnd+full_chroma_int';
   const softUpFlags = 'bicubic+accurate_rnd+full_chroma_int';
   let vf;
   if (isFullSquare) {
     vf =
       scale >= 512
-        ? `fps=${fps},scale=512:512:flags=${crispFlags},format=bgra`
-        : `fps=${fps},scale=${scale}:${scale}:flags=area,scale=512:512:flags=${softUpFlags},format=bgra`;
+        ? `${fpsFilter},scale=512:512:flags=${crispFlags},format=bgra`
+        : `${fpsFilter},scale=${scale}:${scale}:flags=area,scale=512:512:flags=${softUpFlags},format=bgra`;
   } else {
     vf =
       scale >= 512
-        ? `fps=${fps},scale=512:512:force_original_aspect_ratio=decrease:flags=${crispFlags},format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`
-        : `fps=${fps},scale=${scale}:${scale}:force_original_aspect_ratio=decrease:flags=area,scale=512:512:force_original_aspect_ratio=decrease:flags=${softUpFlags},format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`;
+        ? `${fpsFilter},scale=512:512:force_original_aspect_ratio=decrease:flags=${crispFlags},format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`
+        : `${fpsFilter},scale=${scale}:${scale}:force_original_aspect_ratio=decrease:flags=area,scale=512:512:force_original_aspect_ratio=decrease:flags=${softUpFlags},format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`;
   }
 
   await runBin('ffmpeg', [
@@ -408,25 +440,36 @@ function estimateWebpQualityForBudget(measuredBytes, measuredQ, targetBytes, min
   return Math.min(maxQ, Math.max(minQ, est));
 }
 
-// Prioritizes smooth high FPS (30 -> 24 -> 20 -> 18 -> 15 FPS) with clean independent `libwebp` frames
-// (full 512px, zero ghosting drift, accurate BT.709->RGB colors) strictly under 500 KB (`496 KB` raw).
+// Prioritizes smooth high FPS with clean independent `libwebp` frames (full 512px, zero ghosting
+// drift, accurate BT.709->RGB colors): <=15s stays strictly under 500 KB (496 KB raw), while 16–30s
+// direct bot audio stickers use up to ~920 KB (within 800–950 KB tolerance) for noticeably higher quality.
 export async function convertVideoToAnimatedWebpBuffer(
   inputPath,
   workDir,
-  { maxSeconds = MAX_STICKER_DURATION_SECONDS } = {},
+  { maxSeconds = MAX_STICKER_DURATION_SECONDS, maxBytes } = {},
 ) {
   const clampedMaxSeconds = Math.min(
-    Math.max(Number(maxSeconds) || MAX_STICKER_DURATION_SECONDS, 1),
-    MAX_STICKER_DURATION_SECONDS,
+    Math.max(Number(maxSeconds) || MAX_STICKER_DURATION_SECONDS, 0.5),
+    MAX_AUDIO_STICKER_DURATION_SECONDS,
   );
   const [info, codec] = await Promise.all([
     probeMediaInfo(inputPath),
     resolveAnimatedWebpCodec(),
   ]);
   const baseFps = resolveTargetStickerFps(info.fps);
+  const rawVideoDuration = info.videoDuration > 0 ? info.videoDuration : info.duration;
+  const effectiveDuration =
+    rawVideoDuration > 0 ? Math.min(rawVideoDuration, clampedMaxSeconds) : clampedMaxSeconds;
+  const isLongClip = effectiveDuration > MAX_STICKER_DURATION_SECONDS + 0.5;
+  const targetMaxBytes =
+    Number.isFinite(Number(maxBytes)) && Number(maxBytes) > 0
+      ? Math.round(Number(maxBytes))
+      : isLongClip
+        ? LONG_AUDIO_STICKER_MAX_BYTES
+        : ANIMATED_STICKER_MAX_BYTES;
   const aspect = info.width > 0 && info.height > 0 ? info.width / info.height : 0;
   const isFullSquare = aspect >= 0.96 && aspect <= 1.04;
-  const safeTargetBytes = Math.floor(ANIMATED_STICKER_MAX_BYTES * 0.965);
+  const safeTargetBytes = Math.floor(targetMaxBytes * 0.965);
 
   let bestBuf = null;
   const triedKeys = new Set();
@@ -455,78 +498,96 @@ export async function convertVideoToAnimatedWebpBuffer(
     return buf;
   };
 
-  // Pass 1: 100% native FPS at full 512px & crisp q=75 (fits short/clean clips in a single pass!)
-  const probeBuf = await runPass(baseFps, 512, 75);
-  if (probeBuf.byteLength <= ANIMATED_STICKER_MAX_BYTES) {
+  // Pass 1: Keep native FPS as close as possible to the source (<=22s up to 30 FPS, 23-30s up to 24 FPS)
+  // at full 512px so clean/moderate 16-30s clips finish in 1 pass with near-original smoothness & sharpness.
+  const probeFps = isLongClip
+    ? Math.min(baseFps, effectiveDuration > 22 ? 24 : 30)
+    : baseFps;
+  const probeQ = isLongClip ? (effectiveDuration > 22 ? 65 : 70) : 75;
+  const probeBuf = await runPass(probeFps, 512, probeQ);
+  if (probeBuf.byteLength <= targetMaxBytes) {
     return probeBuf;
   }
 
-  const overshoot = probeBuf.byteLength / ANIMATED_STICKER_MAX_BYTES;
-  const smoothFpsTiers = [24, 20, 18, 15].filter((f) => f < baseFps);
+  const overshoot = probeBuf.byteLength / targetMaxBytes;
+  const smoothFpsTiers = (
+    isLongClip ? [24, 20, 18, 15, 12, 10] : [24, 20, 18, 15]
+  ).filter((f) => f < probeFps);
 
-  // Stage 1: Keep 100% NATIVE FPS (e.g. 30 FPS) at full 512px — because `libwebp` has zero
-  // inter-frame ghosting drift, q=20..65 stays crisp (27-37 dB) while preserving silky motion!
-  const stage1MaxOvershoot = smoothFpsTiers.length === 0 ? 2.1 : 1.82;
+  // Stage 1: Keep probe FPS at full crisp 512px (zero downscale blur) whenever quality scaling can fit.
+  const stage1MaxOvershoot = smoothFpsTiers.length === 0 ? 2.1 : 1.85;
   if (overshoot <= stage1MaxOvershoot) {
-    const q1 = estimateWebpQualityForBudget(probeBuf.byteLength, 75, safeTargetBytes, 20, 68);
-    const buf1 = await runPass(baseFps, 512, q1);
-    if (buf1 && buf1.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf1;
+    const q1 = estimateWebpQualityForBudget(probeBuf.byteLength, probeQ, safeTargetBytes, 20, 68);
+    const buf1 = await runPass(probeFps, 512, q1);
+    if (buf1 && buf1.byteLength <= targetMaxBytes) return buf1;
 
-    if (buf1 && buf1.byteLength <= ANIMATED_STICKER_MAX_BYTES * 1.15 && q1 > 18) {
+    if (buf1 && buf1.byteLength <= targetMaxBytes * 1.15 && q1 > 18) {
       const qTrim = Math.max(
         18,
         Math.min(q1 - 4, estimateWebpQualityForBudget(buf1.byteLength, q1, safeTargetBytes, 18, q1 - 4) - 2),
       );
-      const buf2 = await runPass(baseFps, 512, qTrim);
-      if (buf2 && buf2.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf2;
+      const buf2 = await runPass(probeFps, 512, qTrim);
+      if (buf2 && buf2.byteLength <= targetMaxBytes) return buf2;
     }
   }
 
-  // Stage 2: Smooth high-FPS ladder (24 -> 20 -> 18 -> 15 FPS) at full crisp 512px.
-  // Predict highest smooth FPS fitting safeTargetBytes at clean q=26 (~0.62x of q=75).
-  const predictedFps = (baseFps * safeTargetBytes) / (probeBuf.byteLength * 0.62);
+  // Stage 2: Smooth FPS ladder at full crisp 512px before any resolution downscale.
+  // Compute dynamic compression gain from `probeQ` down to clean q=20 (~0.82% per quality point).
+  const q20Ratio = Math.max(0.55, 1 - Math.max(probeQ - 20, 0) * 0.0082);
+  const predictedFps = (probeFps * safeTargetBytes) / (probeBuf.byteLength * q20Ratio);
   let started = false;
   for (let i = 0; i < smoothFpsTiers.length; i++) {
     const fps = smoothFpsTiers[i];
     const isLastTier = i === smoothFpsTiers.length - 1;
-    if (!started && fps > predictedFps * 1.15 && !isLastTier) {
+    if (!started && fps > predictedFps * 1.18 && !isLastTier) {
       continue;
     }
     started = true;
 
-    const estQ75Bytes = probeBuf.byteLength * (fps / baseFps);
-    const qTry = estimateWebpQualityForBudget(estQ75Bytes, 75, safeTargetBytes, 22, 72);
+    const estProbeBytes = probeBuf.byteLength * (fps / probeFps);
+    const qTry = estimateWebpQualityForBudget(estProbeBytes, probeQ, safeTargetBytes, 20, 72);
     const buf = await runPass(fps, 512, qTry);
-    if (buf && buf.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf;
+    if (buf && buf.byteLength <= targetMaxBytes) return buf;
 
-    // Slightly over budget at this smooth FPS: trim quality (still clean >= 18) before dropping FPS further
-    if (buf && buf.byteLength <= ANIMATED_STICKER_MAX_BYTES * 1.18 && qTry > 18) {
+    if (buf && buf.byteLength <= targetMaxBytes * 1.18 && qTry > 16) {
       const qTrim = Math.max(
-        18,
-        Math.min(qTry - 4, estimateWebpQualityForBudget(buf.byteLength, qTry, safeTargetBytes, 18, qTry - 4) - 2),
+        16,
+        Math.min(qTry - 4, estimateWebpQualityForBudget(buf.byteLength, qTry, safeTargetBytes, 16, qTry - 4) - 2),
       );
       const bufTrim = await runPass(fps, 512, qTrim);
-      if (bufTrim && bufTrim.byteLength <= ANIMATED_STICKER_MAX_BYTES) return bufTrim;
+      if (bufTrim && bufTrim.byteLength <= targetMaxBytes) return bufTrim;
     }
   }
 
-  // Stage 3: Dense 7-15s high-motion clips — prefer keeping smooth 20->18->15 FPS with gentle
-  // bicubic scaling (416/368px) before stepping down to 12/10/8 FPS as final 500 KB safety net.
-  const stage3Plans = [
-    { fps: Math.min(baseFps, 20), scale: 416, q: 26 },
-    { fps: Math.min(baseFps, 18), scale: 416, q: 24 },
-    { fps: Math.min(baseFps, 18), scale: 368, q: 20 },
-    { fps: Math.min(baseFps, 15), scale: 416, q: 24 },
-    { fps: Math.min(baseFps, 15), scale: 368, q: 18 },
-    { fps: Math.min(baseFps, 12), scale: 384, q: 22 },
-    { fps: Math.min(baseFps, 12), scale: 320, q: 16 },
-    { fps: Math.min(baseFps, 10), scale: 320, q: 15 },
-    { fps: Math.min(baseFps, 8), scale: 288, q: 14 },
-    { fps: Math.min(baseFps, 8), scale: 256, q: 10 },
-  ];
+  // Stage 3: Dense high-motion clips — preserve highest sustainable FPS & resolution within targetMaxBytes.
+  const stage3Plans = isLongClip
+    ? [
+        ...(overshoot <= 2.8 ? [{ fps: Math.min(baseFps, 15), scale: 448, q: 24 }] : []),
+        ...(overshoot <= 3.5 ? [{ fps: Math.min(baseFps, 12), scale: 416, q: 22 }] : []),
+        ...(overshoot <= 4.2 ? [{ fps: Math.min(baseFps, 12), scale: 368, q: 18 }] : []),
+        ...(overshoot <= 4.8 ? [{ fps: Math.min(baseFps, 10), scale: 352, q: 16 }] : []),
+        { fps: Math.min(baseFps, 10), scale: 304, q: 14 },
+        { fps: Math.min(baseFps, 8), scale: 320, q: 14 },
+        { fps: Math.min(baseFps, 8), scale: 272, q: 12 },
+        { fps: Math.min(baseFps, 6), scale: 256, q: 12 },
+        { fps: Math.min(baseFps, 5), scale: 224, q: 9 },
+        { fps: Math.min(baseFps, 4), scale: 192, q: 6 },
+      ]
+    : [
+        { fps: Math.min(baseFps, 20), scale: 416, q: 26 },
+        { fps: Math.min(baseFps, 18), scale: 416, q: 24 },
+        { fps: Math.min(baseFps, 18), scale: 368, q: 20 },
+        { fps: Math.min(baseFps, 15), scale: 416, q: 24 },
+        { fps: Math.min(baseFps, 15), scale: 368, q: 18 },
+        { fps: Math.min(baseFps, 12), scale: 384, q: 22 },
+        { fps: Math.min(baseFps, 12), scale: 320, q: 16 },
+        { fps: Math.min(baseFps, 10), scale: 320, q: 15 },
+        { fps: Math.min(baseFps, 8), scale: 288, q: 14 },
+        { fps: Math.min(baseFps, 8), scale: 256, q: 10 },
+      ];
   for (const plan of stage3Plans) {
     const buf = await runPass(plan.fps, plan.scale, plan.q);
-    if (buf && buf.byteLength <= ANIMATED_STICKER_MAX_BYTES) return buf;
+    if (buf && buf.byteLength <= targetMaxBytes) return buf;
   }
 
   return bestBuf;
@@ -591,7 +652,7 @@ export async function loadBannerImageForWhatsApp(bannerWebpPath) {
     bannerImageCache.set(bannerWebpPath, cached);
     return cached;
   } catch (err) {
-    console.warn('[BannerLoadWarn]', err?.message || err);
+    sysLog.warn(`Banner gagal dimuat: ${err?.message || err}`);
     return null;
   } finally {
     await cleanupDir(workDir);

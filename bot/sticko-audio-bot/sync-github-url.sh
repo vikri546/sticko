@@ -4,6 +4,22 @@ set -e
 cd "$(dirname "$0")"
 PORT="${PORT:-3100}"
 
+log() {
+  local lvl="$1"; shift
+  local ts c
+  ts=$(date +%H:%M:%S)
+  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+    case "$lvl" in
+      warn)  c="\033[33m" ;;
+      error) c="\033[31m" ;;
+      *)     c="\033[36m" ;;
+    esac
+    printf "\033[2m[%s]\033[0m ${c}%-5s\033[0m \033[2m|\033[0m %s\n" "$ts" "$lvl" "$*"
+  else
+    printf "[%s] %-5s | %s\n" "$ts" "$lvl" "$*"
+  fi
+}
+
 extract_url_from_log() {
   grep -oE 'https://[-a-zA-Z0-9]+\.trycloudflare\.com' .cloudflared.log 2>/dev/null | head -n 1 || true
 }
@@ -22,7 +38,7 @@ fi
 
 # 2. Jika belum ada tunnel aktif / gagal karena DNS Termux, nyalakan cloudflared otomatis!
 if [ -z "$PUBLIC_URL" ] && command -v cloudflared >/dev/null 2>&1; then
-  echo "🔄 URL Tunnel belum ditemukan, menyalakan Cloudflare Tunnel otomatis (HTTP/2)..."
+  log info "URL tunnel belum ditemukan; menyalakan Cloudflare Tunnel (HTTP/2)"
   if [ -n "${PREFIX:-}" ] && [ -d "$PREFIX/etc" ] && [ ! -s "$PREFIX/etc/resolv.conf" ]; then
     printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" > "$PREFIX/etc/resolv.conf" 2>/dev/null || true
   fi
@@ -41,15 +57,13 @@ if [ -z "$PUBLIC_URL" ] && command -v cloudflared >/dev/null 2>&1; then
 fi
 
 if [ -z "$PUBLIC_URL" ]; then
-  echo "❌ Gagal mendapatkan URL publik Cloudflare Tunnel secara otomatis."
+  log error "Gagal mendapatkan URL publik Cloudflare Tunnel"
   if ! command -v cloudflared >/dev/null 2>&1; then
-    echo "👉 Paket cloudflared belum terpasang. Jalankan dulu:"
-    echo "   pkg install cloudflared resolv-conf -y"
+    log info "Install paket dulu: pkg install cloudflared resolv-conf -y"
   elif [ -f .cloudflared.log ]; then
-    echo "📄 Log terakhir cloudflared:"
+    log info "Log terakhir cloudflared:"
     tail -n 8 .cloudflared.log || true
-    echo ""
-    echo "👉 Pastikan internet aktif dan jalankan: pkg install resolv-conf -y"
+    log info "Pastikan internet aktif lalu jalankan: pkg install resolv-conf -y"
   fi
   exit 1
 fi
@@ -88,20 +102,20 @@ node -e "
   fs.writeFileSync(process.argv[3], JSON.stringify(payload, null, 2) + '\n');
 " "$PUBLIC_URL" "$BOT_NUMBER" "$CONFIG_FILE"
 
-echo "✅ Berhasil memperbarui $CONFIG_FILE"
-echo "   🌍 Bridge URL : $PUBLIC_URL"
+log info "Berhasil memperbarui $CONFIG_FILE"
+log info "Bridge URL: $PUBLIC_URL"
 if [ -n "$BOT_NUMBER" ]; then
-  echo "   🤖 Nomor Bot  : $BOT_NUMBER"
+  log info "Nomor bot: $BOT_NUMBER"
 fi
 
 # 5. Commit & Push otomatis ke GitHub
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   git add "$CONFIG_FILE"
   if git diff --cached --quiet; then
-    echo "ℹ️ URL di GitHub sudah paling baru ($PUBLIC_URL)."
+    log info "URL di GitHub sudah terbaru ($PUBLIC_URL)"
   else
     git commit -m "chore: update audio bot server URL"
     git push origin main
-    echo "🚀 Berhasil push ke GitHub! Semua pengguna APK Sticko otomatis terhubung."
+    log info "Push ke GitHub selesai; APK Sticko otomatis terhubung"
   fi
 fi

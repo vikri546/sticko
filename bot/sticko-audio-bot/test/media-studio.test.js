@@ -46,6 +46,7 @@ import {
   getOperatingScheduleStatus,
   isAdminSender,
   normalizeAdminPhoneDigits,
+  parseAdminNumbers,
   parseBangCommand,
 } from '../commands/index.js';
 import {
@@ -303,7 +304,7 @@ test('command router enforces ! prefix only and displays !menu cleanly', async (
   });
   assert.equal(handledMenu, true);
   assert.equal(sentTexts.length, 1);
-  for (const token of ['!sa', '!s', '!wm', '!toimg', '!tovid', '!tomp3', '!tovn', '!smeme', '!menu', '19:00 - 21:00 WIB (7 PM - 9 PM)']) {
+  for (const token of ['!sa', '!s', '!wm', '!toimg', '!tovid', '!tomp3', '!tovn', '!smeme', '!menu', '19:00 - 21:00 WIB (7 PM - 9 PM)', 'https://whatsapp.com/channel/0029VbAljqF90x2s4eNaCk0A']) {
     assert.ok(sentTexts[0].text.includes(token), `!menu missing ${token}`);
   }
 
@@ -888,13 +889,27 @@ test('wa-connection resolves freshest WA Web version with fallback & classifies 
   assert.equal(d408.errorMessage, 'Timed Out');
 });
 
-test('admin (083875674383) bypasses operating hours 24/7 while non-admins get off-hours reply & reactions adapt cleanly', async () => {
-  assert.equal(normalizeAdminPhoneDigits('083875674383'), '6283875674383');
-  assert.equal(normalizeAdminPhoneDigits('+62 838-7567-4383'), '6283875674383');
-  assert.equal(normalizeAdminPhoneDigits('6283875674383@s.whatsapp.net'), '6283875674383');
+test('admin configured via env/options bypasses operating hours 24/7 while non-admins get off-hours reply & reactions adapt cleanly', async () => {
+  const TEST_ADMIN = '6289900001111';
+  assert.equal(normalizeAdminPhoneDigits('089900001111'), TEST_ADMIN);
+  assert.equal(normalizeAdminPhoneDigits('+62 899-0000-1111'), TEST_ADMIN);
+  assert.equal(normalizeAdminPhoneDigits(`${TEST_ADMIN}@s.whatsapp.net`), TEST_ADMIN);
   assert.equal(normalizeAdminPhoneDigits('120363000@g.us'), '');
   assert.equal(normalizeAdminPhoneDigits('236271033172081@lid'), '');
-  assert.ok(DEFAULT_ADMIN_NUMBERS.includes('6283875674383'));
+  // Default public source must NOT hardcode any personal admin phone number
+  assert.equal(DEFAULT_ADMIN_NUMBERS.length, 0);
+
+  // Verify BOT_ADMIN_NUMBERS env parsing works cleanly
+  const prevEnv = process.env.BOT_ADMIN_NUMBERS;
+  process.env.BOT_ADMIN_NUMBERS = `089900001111, +62 899-0000-2222`;
+  try {
+    const parsedFromEnv = parseAdminNumbers();
+    assert.ok(parsedFromEnv.has('6289900001111'));
+    assert.ok(parsedFromEnv.has('6289900002222'));
+  } finally {
+    if (prevEnv === undefined) delete process.env.BOT_ADMIN_NUMBERS;
+    else process.env.BOT_ADMIN_NUMBERS = prevEnv;
+  }
 
   const sentTexts = [];
   const sentReactions = [];
@@ -902,6 +917,7 @@ test('admin (083875674383) bypasses operating hours 24/7 while non-admins get of
 
   const router = createCommandRouter({
     now: () => offHoursWib,
+    adminNumbers: [TEST_ADMIN],
     sender: {
       async sendText(_sock, jid, text) {
         sentTexts.push({ jid, text });
@@ -915,12 +931,12 @@ test('admin (083875674383) bypasses operating hours 24/7 while non-admins get of
     },
   });
 
-  // 1. Default admin (083875674383 -> 6283875674383) executes !menu outside active hours cleanly
+  // 1. Configured admin executes !menu outside active hours cleanly
   const adminOk = await router.handleMessage({
     sock: {},
-    msg: { key: { remoteJid: '6283875674383@s.whatsapp.net', id: 'ADM1', fromMe: false }, message: { conversation: '!menu' } },
-    replyJid: '6283875674383@s.whatsapp.net',
-    rawRemoteJid: '6283875674383@s.whatsapp.net',
+    msg: { key: { remoteJid: `${TEST_ADMIN}@s.whatsapp.net`, id: 'ADM1', fromMe: false }, message: { conversation: '!menu' } },
+    replyJid: `${TEST_ADMIN}@s.whatsapp.net`,
+    rawRemoteJid: `${TEST_ADMIN}@s.whatsapp.net`,
   });
   assert.equal(adminOk, true);
   assert.ok(sentTexts[0].text.includes('!sa'));
@@ -933,10 +949,10 @@ test('admin (083875674383) bypasses operating hours 24/7 while non-admins get of
   const adminLidOk = await router.handleMessage({
     sock: {},
     msg: {
-      key: { remoteJid: '9988776655@lid', senderPn: '6283875674383@s.whatsapp.net', id: 'ADM2', fromMe: false },
+      key: { remoteJid: '9988776655@lid', senderPn: `${TEST_ADMIN}@s.whatsapp.net`, id: 'ADM2', fromMe: false },
       message: { conversation: '!status' },
     },
-    replyJid: '6283875674383@s.whatsapp.net',
+    replyJid: `${TEST_ADMIN}@s.whatsapp.net`,
     rawRemoteJid: '9988776655@lid',
   });
   assert.equal(adminLidOk, true);
@@ -948,9 +964,9 @@ test('admin (083875674383) bypasses operating hours 24/7 while non-admins get of
   // 3. Admin sending !sa without media gets ⏳ -> ⚠️ (warn outcome)
   await router.handleMessage({
     sock: {},
-    msg: { key: { remoteJid: '6283875674383@s.whatsapp.net', id: 'ADM3', fromMe: false }, message: { conversation: '!sa' } },
-    replyJid: '6283875674383@s.whatsapp.net',
-    rawRemoteJid: '6283875674383@s.whatsapp.net',
+    msg: { key: { remoteJid: `${TEST_ADMIN}@s.whatsapp.net`, id: 'ADM3', fromMe: false }, message: { conversation: '!sa' } },
+    replyJid: `${TEST_ADMIN}@s.whatsapp.net`,
+    rawRemoteJid: `${TEST_ADMIN}@s.whatsapp.net`,
   });
   assert.deepEqual(
     sentReactions.filter((r) => r.msgId === 'ADM3').map((r) => r.emoji),
@@ -960,9 +976,9 @@ test('admin (083875674383) bypasses operating hours 24/7 while non-admins get of
   // 4. Admin triggering download failure gets ⏳ -> ❌ (error outcome)
   await router.handleMessage({
     sock: {},
-    msg: { key: { remoteJid: '6283875674383@s.whatsapp.net', id: 'ADM4', fromMe: false }, message: { videoMessage: { caption: '!sa', seconds: 3 } } },
-    replyJid: '6283875674383@s.whatsapp.net',
-    rawRemoteJid: '6283875674383@s.whatsapp.net',
+    msg: { key: { remoteJid: `${TEST_ADMIN}@s.whatsapp.net`, id: 'ADM4', fromMe: false }, message: { videoMessage: { caption: '!sa', seconds: 3 } } },
+    replyJid: `${TEST_ADMIN}@s.whatsapp.net`,
+    rawRemoteJid: `${TEST_ADMIN}@s.whatsapp.net`,
   });
   assert.deepEqual(
     sentReactions.filter((r) => r.msgId === 'ADM4').map((r) => r.emoji),
@@ -985,11 +1001,11 @@ test('admin (083875674383) bypasses operating hours 24/7 while non-admins get of
   );
 
   // Sanity check isAdminSender in groups (only participant matching admin counts, never group JID)
-  const adminSet = new Set(['6283875674383']);
+  const adminSet = new Set(['6289900001111']);
   assert.equal(
     isAdminSender(
       {
-        msg: { key: { remoteJid: '120363000@g.us', participant: '6283875674383@s.whatsapp.net' } },
+        msg: { key: { remoteJid: '120363000@g.us', participant: '6289900001111@s.whatsapp.net' } },
         replyJid: '120363000@g.us',
         rawRemoteJid: '120363000@g.us',
       },
@@ -1096,9 +1112,11 @@ test('admin !setch and !postch upload plaintext newsletter media & dispatch vali
       };
     };
 
+    const TEST_CH_ADMIN = '6289900001111';
     const sender = createMediaSender({ rememberSentMessage: () => {} });
     const router = createCommandRouter({
       sender,
+      adminNumbers: [TEST_CH_ADMIN],
       now: () => Date.UTC(2026, 0, 1, 5, 30, 0), // 12:30 WIB (outside active hours; admin still works 24/7!)
       channelConfigPath: cfgPath,
       newsletterFetch: fakeFetch,
@@ -1116,6 +1134,7 @@ test('admin !setch and !postch upload plaintext newsletter media & dispatch vali
     // 1. Non-admin during active hours is rejected from !postch with ⛔
     const activeRouter = createCommandRouter({
       sender,
+      adminNumbers: [TEST_CH_ADMIN],
       now: () => Date.UTC(2026, 0, 1, 13, 0, 0), // 20:00 WIB
       channelConfigPath: cfgPath,
       newsletterFetch: fakeFetch,
@@ -1137,9 +1156,9 @@ test('admin !setch and !postch upload plaintext newsletter media & dispatch vali
     mockRole = 'SUBSCRIBER';
     await router.handleMessage({
       sock: fakeSock,
-      msg: { key: { remoteJid: '6283875674383@s.whatsapp.net', id: 'SC_FAIL', fromMe: false }, message: { conversation: '!setch https://whatsapp.com/channel/0029VaStickoTest123' } },
-      replyJid: '6283875674383@s.whatsapp.net',
-      rawRemoteJid: '6283875674383@s.whatsapp.net',
+      msg: { key: { remoteJid: `${TEST_CH_ADMIN}@s.whatsapp.net`, id: 'SC_FAIL', fromMe: false }, message: { conversation: '!setch https://whatsapp.com/channel/0029VaStickoTest123' } },
+      replyJid: `${TEST_CH_ADMIN}@s.whatsapp.net`,
+      rawRemoteJid: `${TEST_CH_ADMIN}@s.whatsapp.net`,
     });
     assert.ok(sentTexts[sentTexts.length - 1].text.includes('Admin Saluran'));
     assert.deepEqual(
@@ -1151,9 +1170,9 @@ test('admin !setch and !postch upload plaintext newsletter media & dispatch vali
     mockRole = 'ADMIN';
     await router.handleMessage({
       sock: fakeSock,
-      msg: { key: { remoteJid: '6283875674383@s.whatsapp.net', id: 'SC_OK', fromMe: false }, message: { conversation: '!setch https://whatsapp.com/channel/0029VaStickoTest123' } },
-      replyJid: '6283875674383@s.whatsapp.net',
-      rawRemoteJid: '6283875674383@s.whatsapp.net',
+      msg: { key: { remoteJid: `${TEST_CH_ADMIN}@s.whatsapp.net`, id: 'SC_OK', fromMe: false }, message: { conversation: '!setch https://whatsapp.com/channel/0029VaStickoTest123' } },
+      replyJid: `${TEST_CH_ADMIN}@s.whatsapp.net`,
+      rawRemoteJid: `${TEST_CH_ADMIN}@s.whatsapp.net`,
     });
     assert.ok(sentTexts[sentTexts.length - 1].text.includes('SALURAN DEFAULT TERSIMPAN'));
     assert.deepEqual(
@@ -1164,9 +1183,9 @@ test('admin !setch and !postch upload plaintext newsletter media & dispatch vali
     // 4. Admin sends video with !postch (using saved default channel) -> sound sticker to @newsletter
     await router.handleMessage({
       sock: fakeSock,
-      msg: { key: { remoteJid: '6283875674383@s.whatsapp.net', id: 'CH_VID', fromMe: false }, message: { videoMessage: { caption: '!postch StickoCh|Admin', seconds: 2 } } },
-      replyJid: '6283875674383@s.whatsapp.net',
-      rawRemoteJid: '6283875674383@s.whatsapp.net',
+      msg: { key: { remoteJid: `${TEST_CH_ADMIN}@s.whatsapp.net`, id: 'CH_VID', fromMe: false }, message: { videoMessage: { caption: '!postch StickoCh|Admin', seconds: 2 } } },
+      replyJid: `${TEST_CH_ADMIN}@s.whatsapp.net`,
+      rawRemoteJid: `${TEST_CH_ADMIN}@s.whatsapp.net`,
     });
 
     assert.equal(uploadRequests.length, 2);
@@ -1199,9 +1218,9 @@ test('admin !setch and !postch upload plaintext newsletter media & dispatch vali
     // 5. Admin sends photo with !postch -> static sticker to @newsletter
     await router.handleMessage({
       sock: fakeSock,
-      msg: { key: { remoteJid: '6283875674383@s.whatsapp.net', id: 'CH_IMG', fromMe: false }, message: { imageMessage: { caption: '!postch' } } },
-      replyJid: '6283875674383@s.whatsapp.net',
-      rawRemoteJid: '6283875674383@s.whatsapp.net',
+      msg: { key: { remoteJid: `${TEST_CH_ADMIN}@s.whatsapp.net`, id: 'CH_IMG', fromMe: false }, message: { imageMessage: { caption: '!postch' } } },
+      replyJid: `${TEST_CH_ADMIN}@s.whatsapp.net`,
+      rawRemoteJid: `${TEST_CH_ADMIN}@s.whatsapp.net`,
     });
     assert.equal(sentNodes.length, 2);
     assert.equal(sentNodes[1].attrs.to, '120363999888777666@newsletter');

@@ -545,6 +545,7 @@ void main() {
 
         expect(find.byType(UpdateHistoryScreen), findsOneWidget);
         expect(find.text('Riwayat Update'), findsOneWidget);
+        expect(find.text('Versi 2.0.2+12'), findsOneWidget);
         expect(find.text('Versi 2.0.1+11'), findsOneWidget);
         expect(find.text('Versi 1.0.9+10'), findsOneWidget);
         expect(find.text('Versi 1.0.8+9'), findsOneWidget);

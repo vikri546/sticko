@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractMessageContent } from '@whiskeysockets/baileys';
 import { loadBannerImageForWhatsApp, MAX_STICKER_DURATION_SECONDS } from '../lib/media.js';
+import { sysLog } from '../lib/logger.js';
 import { mediaStudioCommands } from './media-studio.js';
 import { channelStudioCommands } from './channel-studio.js';
 
@@ -10,11 +11,14 @@ const BOT_NAME = process.env.STICKO_BOT_NAME || 'Sticko Bot';
 const STICKO_APP_URL =
   (process.env.STICKO_APP_DOWNLOAD_URL || '').trim() ||
   'https://github.com/vikri546/sticko/releases/latest';
+export const STICKO_CHANNEL_URL =
+  (process.env.STICKO_CHANNEL_URL || '').trim() ||
+  'https://whatsapp.com/channel/0029VbAljqF90x2s4eNaCk0A';
 const MAX_CONCURRENT_MEDIA_JOBS = 2;
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_BANNER_WEBP_PATH = path.resolve(MODULE_DIR, '../assets/sticko-banner.webp');
 
-export const DEFAULT_ADMIN_NUMBERS = Object.freeze(['6283875674383']);
+export const DEFAULT_ADMIN_NUMBERS = Object.freeze([]);
 
 export function normalizeAdminPhoneDigits(raw) {
   const str = String(raw || '').trim();
@@ -139,6 +143,20 @@ export function buildOffHoursAutoReply(nowMs = Date.now(), schedule = DEFAULT_OP
   ].join('\n');
 }
 
+export function buildChannelPromoBlock({ compact = false } = {}) {
+  if (compact) {
+    return [
+      '*CHANNEL STICKO*',
+      `Gabung Channel Sticko untuk stiker audio & info update APK tiap hari:\n${STICKO_CHANNEL_URL}`,
+    ].join('\n');
+  }
+  return [
+    '*CHANNEL WHATSAPP STICKO*',
+    'Gabung ke Channel Sticko untuk mendapatkan stiker audio dan info update APK Sticko tiap harinya:',
+    STICKO_CHANNEL_URL,
+  ].join('\n');
+}
+
 export function buildOffHoursStickoAppReply(schedule = DEFAULT_OPERATING_SCHEDULE) {
   const activeHours = formatActiveHoursLabel(schedule);
   const appCard = formatKeyValueBlock([
@@ -157,6 +175,9 @@ export function buildOffHoursStickoAppReply(schedule = DEFAULT_OPERATING_SCHEDUL
     '3. Ketuk *Kirim Stiker Bersuara via Bot WA*, masukkan nomor WhatsApp Anda, lalu kirim.',
     '',
     `Unduh aplikasi Sticko: ${STICKO_APP_URL}`,
+    '',
+    buildChannelPromoBlock(),
+    '',
     '> Catatan: Fitur perintah chat lainnya (`!s`, `!wm`, `!toimg`, `!tovid`, `!tomp3`, `!tovn`, `!smeme`, `!brat`) hanya dapat digunakan pada jam aktif chatbot.',
   ].join('\n');
 }
@@ -270,7 +291,7 @@ export function createCommandRouter({
           return;
         }
       } catch (err) {
-        console.warn('[BrandedCardFallback]', err?.message || err);
+        sysLog.warn(`Fallback teks kartu banner: ${err?.message || err}`);
       }
     }
     await sender.sendText(sock, replyJid, captionText, { quoted: msg });
@@ -304,21 +325,18 @@ export function createCommandRouter({
     }
 
     const infoCard = formatKeyValueBlock([
-      ['Status', 'Online'],
+      ['Status', `Online (${uptime})`],
       ['Jam Aktif', formatActiveHoursLabel(scheduleCfg)],
       ['Nomor', botNum],
-      ['Uptime', uptime],
-      ['Prefix', `${PREFIX} (wajib di awal)`],
     ]);
 
     return [
-      `*${BOT_NAME.toUpperCase()}*`,
-      `_Stiker & Media Studio_`,
+      `*${BOT_NAME.toUpperCase()} — Stiker & Media Studio*`,
       '',
       infoCard,
       '',
       ...sections.flatMap((s) => [s, '']),
-      `> *Cara Pakai:* Kirim atau balas media dengan perintah di atas.`,
+      buildChannelPromoBlock({ compact: true }),
     ].join('\n');
   }
 
@@ -342,7 +360,7 @@ export function createCommandRouter({
     mediaJob: false,
     async execute({ sock, msg, replyJid, isAdmin }) {
       await sendBrandedCard(sock, replyJid, buildMenuText({ isAdmin }), msg);
-      console.log(`[!menu] Terkirim -> ${replyJid.split('@')[0]}`);
+      sysLog.info(`!menu terkirim -> ${replyJid.split('@')[0]}`);
     },
   });
 
@@ -374,11 +392,13 @@ export function createCommandRouter({
           '',
           statusCard,
           '',
+          buildChannelPromoBlock(),
+          '',
           `> Ketik \`!menu\` untuk melihat seluruh perintah.`,
         ].join('\n'),
         { quoted: msg },
       );
-      console.log(`[!status] (${latencyMs}ms) -> ${replyJid.split('@')[0]}`);
+      sysLog.info(`!status (${latencyMs}ms) -> ${replyJid.split('@')[0]}`);
     },
   });
 
@@ -402,11 +422,14 @@ export function createCommandRouter({
           `3. Masukkan nomor WhatsApp Anda lalu kirim.`,
           '',
           `Jam aktif layanan: Setiap hari, ${formatActiveHoursLabel(scheduleCfg)}.`,
+          '',
+          buildChannelPromoBlock(),
+          '',
           `> Untuk membuat stiker langsung dari chat ini, ketik \`!menu\`.`,
         ].join('\n'),
         msg,
       );
-      console.log(`[!sticko] Terkirim -> ${replyJid.split('@')[0]}`);
+      sysLog.info(`!sticko terkirim -> ${replyJid.split('@')[0]}`);
     },
   });
 
@@ -470,7 +493,7 @@ export function createCommandRouter({
             replyJid,
             buildOffHoursStickoAppReply(scheduleCfg),
           );
-          console.log(`[OffHours] Balasan otomatis (2 pesan) -> ${replyJid.split('@')[0]} (!${parsed.name})`);
+          sysLog.info(`Luar jam aktif, balasan otomatis terkirim -> ${replyJid.split('@')[0]} (!${parsed.name})`);
         }
       }
       return false;

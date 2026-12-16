@@ -197,6 +197,36 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
 
+                "syncBackgroundMonitors" -> {
+                    val apkUpdatesEnabled = call.argument<Boolean>("apkUpdatesEnabled")
+                    val termuxChatbotEnabled = call.argument<Boolean>("termuxChatbotEnabled")
+                    val quietHoursEnabled = call.argument<Boolean>("quietHoursEnabled")
+                    val manualBridgeUrl = call.argument<String>("manualBridgeUrl")
+                    BackgroundUpdateCheckJobService.syncConfig(
+                        context = applicationContext,
+                        apkUpdatesEnabled = apkUpdatesEnabled,
+                        termuxChatbotEnabled = termuxChatbotEnabled,
+                        quietHoursEnabled = quietHoursEnabled,
+                        manualBridgeUrl = manualBridgeUrl
+                    )
+                    result.success(true)
+                }
+
+                "syncTermuxBotBaseline" -> {
+                    val state = call.argument<String>("state")?.trim().orEmpty()
+                    val actionId = call.argument<Int>("actionId")
+                    val withinActiveHours = call.argument<Boolean>("withinActiveHours")
+                    if (state.isNotEmpty()) {
+                        BackgroundUpdateCheckJobService.syncTermuxBaseline(
+                            context = applicationContext,
+                            state = state,
+                            actionId = actionId,
+                            withinActiveHours = withinActiveHours
+                        )
+                    }
+                    result.success(true)
+                }
+
                 "updatePackDownloadProgress" -> {
                     val packId = call.argument<String>("packId")?.trim().orEmpty()
                     val packName = call.argument<String>("packName")?.trim().orEmpty()
@@ -1177,6 +1207,7 @@ class MainActivity : FlutterActivity() {
         builder.setPriority(Notification.PRIORITY_HIGH)
 
         notificationManager.notify(UPDATE_NOTIFICATION_ID, builder.build())
+        BackgroundUpdateCheckJobService.markVersionNotified(applicationContext, version)
     }
 
     private fun updateDownloadProgress(progress: Int, max: Int, title: String, body: String) {
@@ -1275,6 +1306,7 @@ class MainActivity : FlutterActivity() {
         builder.setPriority(Notification.PRIORITY_HIGH)
 
         notificationManager.notify(UPDATE_NOTIFICATION_ID, builder.build())
+        BackgroundUpdateCheckJobService.markVersionNotified(applicationContext, version)
     }
 
     private fun clearNotification() {

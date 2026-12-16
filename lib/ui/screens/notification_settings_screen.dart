@@ -172,6 +172,10 @@ class NotificationSettingsScreen extends StatelessWidget {
                                 await prefs.setNotificationPreference(
                                   apkUpdates: val,
                                 );
+                                await AppUpdateNotificationService()
+                                    .syncBackgroundMonitors(
+                                  apkUpdatesEnabled: val,
+                                );
                                 if (context.mounted) {
                                   AppNotification.show(
                                     context,
@@ -226,6 +230,10 @@ class NotificationSettingsScreen extends StatelessWidget {
                                 }
                                 await prefs.setNotificationPreference(
                                   termuxChatbot: val,
+                                );
+                                await AppUpdateNotificationService()
+                                    .syncBackgroundMonitors(
+                                  termuxChatbotEnabled: val,
                                 );
                                 if (context.mounted) {
                                   AppNotification.show(
@@ -303,6 +311,10 @@ class NotificationSettingsScreen extends StatelessWidget {
                             await AppUpdateNotificationService()
                                 .syncWeeklyNotificationSchedule(
                               enabled: prefs.notifWeeklyPacks,
+                              quietHoursEnabled: val,
+                            );
+                            await AppUpdateNotificationService()
+                                .syncBackgroundMonitors(
                               quietHoursEnabled: val,
                             );
                             if (context.mounted) {

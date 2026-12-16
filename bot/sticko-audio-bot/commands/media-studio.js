@@ -16,6 +16,7 @@ import {
   createBratStickerWebpBuffer,
   createStickerMemeWebpBuffer,
   createTempWorkDir,
+  MAX_AUDIO_STICKER_DURATION_SECONDS,
   MAX_STICKER_DURATION_SECONDS,
   probeMediaInfo,
 } from '../lib/media.js';
@@ -25,6 +26,7 @@ import {
   injectStickerExif,
   isAnimatedWebp,
 } from '../lib/webp-exif.js';
+import { sysLog } from '../lib/logger.js';
 
 const MAX_INCOMING_MEDIA_BYTES = 25 * 1024 * 1024; // 25 MB safety limit for Termux
 
@@ -230,7 +232,7 @@ export const mediaStudioCommands = [
     aliases: ['stikeraudio', 'audio'],
     category: CATEGORY,
     usage: '`!sa [Paket|Author]`',
-    description: `Video ≤${MAX_STICKER_DURATION_SECONDS} dtk ke stiker audio`,
+    description: `Video ≤${MAX_AUDIO_STICKER_DURATION_SECONDS} dtk ke stiker audio`,
     mediaJob: true,
     doneEmoji: '🔊',
     async execute({ sock, msg, replyJid, argsText, sender, logger, downloadMedia }) {
@@ -241,7 +243,7 @@ export const mediaStudioCommands = [
           replyJid,
           formatUsageGuide(
             'STIKER AUDIO',
-            `Kirim atau balas video bersuara (maksimal ${MAX_STICKER_DURATION_SECONDS} detik) dengan perintah:`,
+            `Kirim atau balas video bersuara (maksimal ${MAX_AUDIO_STICKER_DURATION_SECONDS} detik) dengan perintah:`,
             ['`!sa`', '`!sa NamaPaket|Author`'],
           ),
           { quoted: msg },
@@ -250,13 +252,13 @@ export const mediaStudioCommands = [
       }
 
       const declaredSeconds = Number(target.info?.seconds || 0);
-      if (declaredSeconds > MAX_STICKER_DURATION_SECONDS + 1) {
+      if (declaredSeconds > MAX_AUDIO_STICKER_DURATION_SECONDS + 1) {
         await sender.sendText(
           sock,
           replyJid,
           formatNotice(
             'PERHATIAN',
-            `Durasi video (${declaredSeconds} detik) melebihi batas maksimal ${MAX_STICKER_DURATION_SECONDS} detik untuk stiker audio.`,
+            `Durasi video (${declaredSeconds} detik) melebihi batas maksimal ${MAX_AUDIO_STICKER_DURATION_SECONDS} detik untuk stiker audio.`,
           ),
           { quoted: msg },
         );
@@ -272,13 +274,13 @@ export const mediaStudioCommands = [
         await fs.promises.writeFile(inputPath, videoBuffer);
 
         const info = await probeMediaInfo(inputPath);
-        if (info.duration > MAX_STICKER_DURATION_SECONDS + 1.2) {
+        if (info.duration > MAX_AUDIO_STICKER_DURATION_SECONDS + 1.2) {
           await sender.sendText(
             sock,
             replyJid,
             formatNotice(
               'PERHATIAN',
-              `Durasi video (${Math.ceil(info.duration)} detik) melebihi batas maksimal ${MAX_STICKER_DURATION_SECONDS} detik.`,
+              `Durasi video (${Math.ceil(info.duration)} detik) melebihi batas maksimal ${MAX_AUDIO_STICKER_DURATION_SECONDS} detik.`,
             ),
             { quoted: msg },
           );
@@ -297,11 +299,17 @@ export const mediaStudioCommands = [
           return 'warn';
         }
 
-        // Never clamp Opus to WhatsApp's floored integer `videoMessage.seconds` (e.g. 4.85s -> 4s),
-        // which would chop off up to 0.99s of audio at the end of the sticker.
+        // Sync video & audio to the exact same timeline (never clamp to floored `videoMessage.seconds`,
+        // and never let an oversized audio track bleed past the video loop end).
+        const syncedMaxSeconds =
+          info.videoDuration > 0
+            ? Math.min(info.videoDuration, MAX_AUDIO_STICKER_DURATION_SECONDS)
+            : MAX_AUDIO_STICKER_DURATION_SECONDS;
         const [rawWebp, { opusBuffer, actualSeconds }] = await Promise.all([
-          convertVideoToAnimatedWebpBuffer(inputPath, workDir),
-          convertToOpusBuffer(inputPath, workDir, MAX_STICKER_DURATION_SECONDS),
+          convertVideoToAnimatedWebpBuffer(inputPath, workDir, {
+            maxSeconds: syncedMaxSeconds,
+          }),
+          convertToOpusBuffer(inputPath, workDir, syncedMaxSeconds),
         ]);
         const webpBuffer = injectStickerExif(rawWebp, wm);
 
@@ -311,16 +319,16 @@ export const mediaStudioCommands = [
           durationSeconds: actualSeconds,
           quoted: msg,
         });
-        console.log(`[!sa] Stiker audio terkirim -> ${replyJid.split('@')[0]}`);
+        sysLog.info(`!sa stiker audio terkirim -> ${replyJid.split('@')[0]}`);
         return 'ok';
       } catch (err) {
-        console.error('[Cmd:sa]', err?.message || err);
+        sysLog.error(`!sa gagal: ${err?.message || err}`);
         await sender.sendText(
           sock,
           replyJid,
           formatNotice(
             'GAGAL MEMPROSES',
-            `Video tidak dapat diubah menjadi stiker audio. Pastikan durasi maksimal ${MAX_STICKER_DURATION_SECONDS} detik dan memiliki suara.`,
+            `Video tidak dapat diubah menjadi stiker audio. Pastikan durasi maksimal ${MAX_AUDIO_STICKER_DURATION_SECONDS} detik dan memiliki suara.`,
           ),
           { quoted: msg },
         );
@@ -403,10 +411,10 @@ export const mediaStudioCommands = [
           isAnimated: target.kind === 'video',
           quoted: msg,
         });
-        console.log(`[!s] Stiker ${target.kind === 'video' ? 'animasi' : 'statis'} terkirim -> ${replyJid.split('@')[0]}`);
+        sysLog.info(`!s stiker ${target.kind === 'video' ? 'animasi' : 'statis'} terkirim -> ${replyJid.split('@')[0]}`);
         return 'ok';
       } catch (err) {
-        console.error('[Cmd:s]', err?.message || err);
+        sysLog.error(`!s gagal: ${err?.message || err}`);
         await sender.sendText(
           sock,
           replyJid,
@@ -456,10 +464,10 @@ export const mediaStudioCommands = [
           isAnimated: animated,
           quoted: msg,
         });
-        console.log(`[!wm] Watermark diubah (${wm.packName} | ${wm.authorName}) -> ${replyJid.split('@')[0]}`);
+        sysLog.info(`!wm watermark diubah (${wm.packName} | ${wm.authorName}) -> ${replyJid.split('@')[0]}`);
         return 'ok';
       } catch (err) {
-        console.error('[Cmd:wm]', err?.message || err);
+        sysLog.error(`!wm gagal: ${err?.message || err}`);
         await sender.sendText(
           sock,
           replyJid,
@@ -514,10 +522,10 @@ export const mediaStudioCommands = [
           caption: 'Konversi selesai (PNG).',
           quoted: msg,
         });
-        console.log(`[!toimg] Stiker -> PNG terkirim -> ${replyJid.split('@')[0]}`);
+        sysLog.info(`!toimg stiker -> PNG terkirim -> ${replyJid.split('@')[0]}`);
         return 'ok';
       } catch (err) {
-        console.error('[Cmd:toimg]', err?.message || err);
+        sysLog.error(`!toimg gagal: ${err?.message || err}`);
         await sender.sendText(
           sock,
           replyJid,
@@ -577,10 +585,10 @@ export const mediaStudioCommands = [
           caption: asGif ? 'Konversi selesai (GIF).' : 'Konversi selesai (MP4).',
           quoted: msg,
         });
-        console.log(`[!${commandName}] Stiker -> MP4 terkirim -> ${replyJid.split('@')[0]}`);
+        sysLog.info(`!${commandName} stiker -> MP4 terkirim -> ${replyJid.split('@')[0]}`);
         return 'ok';
       } catch (err) {
-        console.error(`[Cmd:${commandName}]`, err?.message || err);
+        sysLog.error(`!${commandName} gagal: ${err?.message || err}`);
         await sender.sendText(
           sock,
           replyJid,
@@ -646,10 +654,10 @@ export const mediaStudioCommands = [
           ptt: false,
           quoted: msg,
         });
-        console.log(`[!tomp3] Audio MP3 (${actualSeconds}s) terkirim -> ${replyJid.split('@')[0]}`);
+        sysLog.info(`!tomp3 audio MP3 (${actualSeconds}s) terkirim -> ${replyJid.split('@')[0]}`);
         return 'ok';
       } catch (err) {
-        console.error('[Cmd:tomp3]', err?.message || err);
+        sysLog.error(`!tomp3 gagal: ${err?.message || err}`);
         await sender.sendText(
           sock,
           replyJid,
@@ -720,10 +728,10 @@ export const mediaStudioCommands = [
           waveform,
           quoted: msg,
         });
-        console.log(`[!tovn] Voice Note (${actualSeconds}s) terkirim -> ${replyJid.split('@')[0]}`);
+        sysLog.info(`!tovn voice note (${actualSeconds}s) terkirim -> ${replyJid.split('@')[0]}`);
         return 'ok';
       } catch (err) {
-        console.error('[Cmd:tovn]', err?.message || err);
+        sysLog.error(`!tovn gagal: ${err?.message || err}`);
         await sender.sendText(
           sock,
           replyJid,
@@ -793,10 +801,10 @@ export const mediaStudioCommands = [
           isAnimated: false,
           quoted: msg,
         });
-        console.log(`[!smeme] Stiker meme terkirim -> ${replyJid.split('@')[0]}`);
+        sysLog.info(`!smeme stiker meme terkirim -> ${replyJid.split('@')[0]}`);
         return 'ok';
       } catch (err) {
-        console.error('[Cmd:smeme]', err?.message || err);
+        sysLog.error(`!smeme gagal: ${err?.message || err}`);
         await sender.sendText(
           sock,
           replyJid,
@@ -856,10 +864,10 @@ export const mediaStudioCommands = [
           isAnimated: false,
           quoted: msg,
         });
-        console.log(`[!brat] Stiker brat terkirim -> ${replyJid.split('@')[0]}`);
+        sysLog.info(`!brat stiker brat terkirim -> ${replyJid.split('@')[0]}`);
         return 'ok';
       } catch (err) {
-        console.error('[Cmd:brat]', err?.message || err);
+        sysLog.error(`!brat gagal: ${err?.message || err}`);
         await sender.sendText(
           sock,
           replyJid,
