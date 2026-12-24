@@ -90,23 +90,35 @@ class AppVersionRelease {
 /// Service that handles app version comparison, remote check, status bar notifications,
 /// and automatic APK download & installation.
 class AppUpdateService {
-  static const String defaultCurrentVersion = '2.0.2+12';
-  static const String defaultReleaseTag = 'sticko-9';
+  static const String defaultCurrentVersion = '2.0.3+13';
+  static const String defaultReleaseTag = 'sticko-10';
   static const List<String> defaultChangelog = [
-    'Fitur: Notifikasi bilah status latar belakang untuk pembaruan APK & status/aksi Termux Chatbot WA tanpa perlu membuka aplikasi',
-    'Fitur: Dukungan stiker audio hingga 30 detik (!sa & !postch) pada Chatbot WA dengan kualitas WebP tinggi dan sinkronisasi A/V presisi',
-    'Fitur: Stabilitas Always-On Termux (keep-alive WebSocket/tunnel, auto-restart cloudflared & bot, skrip anti-sleep Android, dan log bersih)',
-    'Fitur: Info Channel WhatsApp Sticko pada respons Chatbot WA serta pembaruan dokumentasi Sticko 2.0',
-    'Perbaikan: Pemindahan konfigurasi admin bot ke .env serta sinkronisasi baseline notifikasi agar bebas duplikat',
+    'Fitur: Tema musiman Winter otomatis setiap 24–27 Desember (salju turun & tumpukan salju adaptif di Beranda, Koleksi, Profil, dan Modal Buat Paket)',
+    'Fitur: Tema musiman Tahun Baru otomatis setiap 31 Desember – 1 Januari (kembang api murni tanpa teks tahun dengan palet Light & Dark Mode)',
+    'Perbaikan: Proteksi performa & siklus hidup tema musiman (touch-passthrough, jeda otomatis di tab tidak aktif/latar belakang, transisi tengah malam, dan dukungan reduced motion)',
   ];
 
   /// Complete chronological release history across Sticko APK versions.
   static const List<AppVersionRelease> defaultVersionHistory = [
     AppVersionRelease(
+      version: '2.0.3+13',
+      releaseTag: 'sticko-10',
+      releaseDate: '24 Des 2026',
+      isLatest: true,
+      features: [
+        'Tema musiman Winter otomatis setiap 24–27 Desember dengan efek salju turun dan tumpukan salju adaptif (Light & Dark Mode) di Beranda, Koleksi, Profil, dan Modal Buat Paket',
+        'Tema musiman Tahun Baru otomatis setiap 31 Desember – 1 Januari dengan animasi kembang api murni tanpa teks tahun di seluruh layar utama dan modal',
+        'Kembali otomatis ke tema normal Sticko di luar jadwal musiman tanpa perlu pengaturan manual',
+      ],
+      bugFixes: [
+        'Optimasi performa & baterai untuk overlay musiman: touch-passthrough, jeda otomatis saat berpindah tab atau aplikasi di latar belakang, penghentian otomatis melewati tengah malam, serta menghormati pengaturan kurangi animasi sistem',
+      ],
+    ),
+    AppVersionRelease(
       version: '2.0.2+12',
       releaseTag: 'sticko-9',
       releaseDate: '16 Des 2026',
-      isLatest: true,
+      isLatest: false,
       features: [
         'Notifikasi bilah status latar belakang untuk pembaruan versi APK & status/aksi Termux Chatbot WA tanpa perlu membuka aplikasi (aktif otomatis setelah restart HP & menghormati Mode Hening Malam)',
         'Dukungan stiker audio hingga 30 detik (!sa & !postch) pada Chatbot WA dengan kualitas animasi WebP adaptif tinggi dan sinkronisasi suara–video presisi',
@@ -264,7 +276,7 @@ class AppUpdateService {
   static const String defaultUpdateCheckUrl =
       'https://raw.githubusercontent.com/vikri546/sticko/main/version.json';
   static const String defaultDirectApkUrl =
-      'https://github.com/vikri546/sticko/releases/download/sticko-9/sticko-app-2.0.2.apk';
+      'https://github.com/vikri546/sticko/releases/download/sticko-10/sticko-app-2.0.3.apk';
 
   static bool _isDialogShowing = false;
 

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:sticker_flutter/services/app_preferences_service.dart';
 import 'package:sticker_flutter/services/audio_sticker_bot_service.dart';
 import 'package:sticker_flutter/services/backup_restore_service.dart';
 import 'package:sticker_flutter/services/sticker_image_processor.dart';
@@ -122,6 +123,7 @@ void main() {
     manager.resetForTesting();
     await manager.initialize(customStickersDir: tempDir.path, force: true);
     AudioStickerBotService().resetForTesting(customDir: tempDir.path);
+    AppPreferencesService().resetForTesting(customDir: tempDir.path);
   });
 
   tearDown(() async {
@@ -129,6 +131,7 @@ void main() {
         .setMockMethodCallHandler(channel, null);
     StickerPackManager().resetForTesting();
     AudioStickerBotService().resetForTesting();
+    AppPreferencesService().resetForTesting();
     if (tempDir.existsSync()) {
       tempDir.deleteSync(recursive: true);
     }

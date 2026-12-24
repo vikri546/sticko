@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:sticker_flutter/services/app_preferences_service.dart';
 import 'package:sticker_flutter/services/creator_profile_service.dart';
 import 'package:sticker_flutter/services/duplicate_stickers_service.dart';
 import 'package:sticker_flutter/services/sticker_pack_manager.dart';
 import 'package:sticker_flutter/services/sticker_visual_hasher.dart';
 import 'package:sticker_flutter/ui/screens/account_screen.dart';
 import 'package:sticker_flutter/ui/screens/duplicate_stickers_screen.dart';
+import 'package:sticker_flutter/ui/widgets/sticko_winter_snow.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -103,13 +105,17 @@ void main() {
 
     final profileService = CreatorProfileService();
     profileService.resetForTesting(customDir: tempDir.path);
+    AppPreferencesService().resetForTesting(customDir: tempDir.path);
+    StickoWinterSeason.debugNowOverride = DateTime(2026, 6, 15);
   });
 
   tearDown(() async {
+    StickoWinterSeason.debugNowOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
     StickerPackManager().resetForTesting();
     DuplicateStickersService().resetForTesting();
+    AppPreferencesService().resetForTesting();
     if (await tempDir.exists()) {
       await tempDir.delete(recursive: true);
     }

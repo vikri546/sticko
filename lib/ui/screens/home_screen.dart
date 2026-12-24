@@ -317,11 +317,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
             KoleksiTab(
               onCreatePackTap: _openCreatePackDialog,
+              isActive: _currentTabIndex == 1,
               externalFilter: _koleksiFilter,
               externalFilterNonce: _koleksiFilterNonce,
             ),
             AccountScreen(
               showAppBar: false,
+              isActive: _currentTabIndex == 2,
               onNavigateToKoleksi: (filter) =>
                   _selectTab(1, koleksiFilter: filter),
             ),

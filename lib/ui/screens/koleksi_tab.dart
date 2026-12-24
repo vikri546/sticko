@@ -14,6 +14,7 @@ import 'package:sticker_flutter/ui/theme/sticko_theme.dart';
 import 'package:sticker_flutter/ui/widgets/app_notification.dart';
 import 'package:sticker_flutter/ui/widgets/edit_pack_dialog.dart';
 import 'package:sticker_flutter/ui/widgets/sticko_icons.dart';
+import 'package:sticker_flutter/ui/widgets/sticko_winter_snow.dart';
 
 enum KoleksiFilter {
   saved, // Semua paket tersimpan
@@ -33,12 +34,14 @@ enum _KoleksiSort {
 /// plain live-fact hierarchy, unobstructed sticker artwork, and quiet micro-motion.
 class KoleksiTab extends StatefulWidget {
   final VoidCallback onCreatePackTap;
+  final bool isActive;
   final KoleksiFilter? externalFilter;
   final int externalFilterNonce;
 
   const KoleksiTab({
     super.key,
     required this.onCreatePackTap,
+    this.isActive = true,
     this.externalFilter,
     this.externalFilterNonce = 0,
   });
@@ -555,17 +558,21 @@ class _KoleksiTabState extends State<KoleksiTab> {
             ? '${visiblePacks.length} dari ${allPacks.length} paket'
             : '${visiblePacks.length} paket';
 
-        return SafeArea(
-          bottom: false,
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(
-              StickoTheme.pageHorizontalMargin,
-              14,
-              StickoTheme.pageHorizontalMargin,
-              116,
-            ),
-            children: [
+        return StickoWinterSurface(
+          key: const Key('koleksi_winter_surface'),
+          isActive: widget.isActive,
+          seed: 2028,
+          child: SafeArea(
+            bottom: false,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(
+                StickoTheme.pageHorizontalMargin,
+                14,
+                StickoTheme.pageHorizontalMargin,
+                116,
+              ),
+              children: [
               // 1. Editorial Header: page identity + single live fact line + top-right Pilih toggle
               Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
@@ -645,76 +652,84 @@ class _KoleksiTabState extends State<KoleksiTab> {
               ),
               const SizedBox(height: 16),
 
-              // 2. Search Bar (crisp 7px surface with clean focus hairline)
-              AnimatedContainer(
-                key: const Key('koleksi_search_bar'),
-                duration: animDuration,
-                curve: _uiEase,
-                height: 44,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: BoxDecoration(
-                  color: c.surfaceContainerLowest,
-                  borderRadius: BorderRadius.circular(_outerRadius),
-                  border: Border.all(
-                    color: _hairline(
-                      c,
-                      isDark,
-                      active: _searchFocusNode.hasFocus,
+              // 2. Search Bar (crisp 7px surface with clean focus hairline + subtle snow cap)
+              StickoSnowCap(
+                borderRadius: _outerRadius,
+                thickness: 6.5,
+                overlap: 1.5,
+                chunkSize: 16,
+                seed: 501,
+                isActive: widget.isActive,
+                child: AnimatedContainer(
+                  key: const Key('koleksi_search_bar'),
+                  duration: animDuration,
+                  curve: _uiEase,
+                  height: 44,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: c.surfaceContainerLowest,
+                    borderRadius: BorderRadius.circular(_outerRadius),
+                    border: Border.all(
+                      color: _hairline(
+                        c,
+                        isDark,
+                        active: _searchFocusNode.hasFocus,
+                      ),
                     ),
                   ),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.search_rounded,
-                      size: 19,
-                      color: _searchFocusNode.hasFocus
-                          ? c.onSurface
-                          : c.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        key: const Key('koleksi_search_input'),
-                        controller: _searchController,
-                        focusNode: _searchFocusNode,
-                        onChanged: (v) =>
-                            setState(() => _searchQuery = v.trim()),
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                          color: c.onSurface,
-                        ),
-                        decoration: InputDecoration(
-                          hintText: 'Cari paket, kreator, atau tagar...',
-                          hintStyle: GoogleFonts.plusJakartaSans(
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.search_rounded,
+                        size: 19,
+                        color: _searchFocusNode.hasFocus
+                            ? c.onSurface
+                            : c.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          key: const Key('koleksi_search_input'),
+                          controller: _searchController,
+                          focusNode: _searchFocusNode,
+                          onChanged: (v) =>
+                              setState(() => _searchQuery = v.trim()),
+                          style: GoogleFonts.plusJakartaSans(
                             fontSize: 13.5,
-                            color: c.onSurfaceVariant,
+                            fontWeight: FontWeight.w500,
+                            color: c.onSurface,
                           ),
-                          border: InputBorder.none,
-                          isDense: true,
-                          contentPadding: EdgeInsets.zero,
-                        ),
-                      ),
-                    ),
-                    if (_searchQuery.isNotEmpty)
-                      InkWell(
-                        key: const Key('koleksi_search_clear'),
-                        borderRadius: BorderRadius.circular(_innerRadius),
-                        onTap: () {
-                          _searchController.clear();
-                          setState(() => _searchQuery = '');
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: Icon(
-                            Icons.close_rounded,
-                            size: 18,
-                            color: c.onSurfaceVariant,
+                          decoration: InputDecoration(
+                            hintText: 'Cari paket, kreator, atau tagar...',
+                            hintStyle: GoogleFonts.plusJakartaSans(
+                              fontSize: 13.5,
+                              color: c.onSurfaceVariant,
+                            ),
+                            border: InputBorder.none,
+                            isDense: true,
+                            contentPadding: EdgeInsets.zero,
                           ),
                         ),
                       ),
-                  ],
+                      if (_searchQuery.isNotEmpty)
+                        InkWell(
+                          key: const Key('koleksi_search_clear'),
+                          borderRadius: BorderRadius.circular(_innerRadius),
+                          onTap: () {
+                            _searchController.clear();
+                            setState(() => _searchQuery = '');
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 18,
+                              color: c.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
@@ -902,11 +917,12 @@ class _KoleksiTabState extends State<KoleksiTab> {
                   key: const Key('koleksi_packs_grid'),
                   shrinkWrap: true,
                   padding: EdgeInsets.zero,
+                  clipBehavior: Clip.none,
                   physics: const NeverScrollableScrollPhysics(),
                   gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 2,
                     crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
+                    mainAxisSpacing: 16,
                     mainAxisExtent: 234,
                   ),
                   itemCount: visiblePacks.length,
@@ -920,7 +936,7 @@ class _KoleksiTabState extends State<KoleksiTab> {
                     for (int i = 0; i < visiblePacks.length; i++) ...[
                       _buildHorizontalPackCard(visiblePacks[i], c, isDark),
                       if (i < visiblePacks.length - 1)
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 16),
                     ],
                   ],
                 ),
@@ -928,55 +944,64 @@ class _KoleksiTabState extends State<KoleksiTab> {
               // 7. Restrained Editorial Create-Pack Strip (shown only when packs exist so empty state never repeats the CTA)
               if (visiblePacks.isNotEmpty) ...[
                 const SizedBox(height: 20),
-                StickoCard(
+                StickoSnowCap(
                   borderRadius: _outerRadius,
-                  showShadow: false,
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'Buat paket stiker',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.2,
-                          color: c.onSurface,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Susun stiker dari foto, GIF, video audio, atau teks Brat.',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12.5,
-                          color: c.onSurfaceVariant,
-                          height: 1.4,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      SizedBox(
-                        height: 44,
-                        child: FilledButton.icon(
-                          key: const Key('koleksi_create_pack_cta'),
-                          onPressed: widget.onCreatePackTap,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: c.primary,
-                            foregroundColor: c.onPrimary,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(_outerRadius),
-                            ),
+                  thickness: 8.5,
+                  overlap: 2.0,
+                  seed: 503,
+                  isActive: widget.isActive,
+                  child: StickoCard(
+                    borderRadius: _outerRadius,
+                    showShadow: false,
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Buat paket stiker',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
+                            color: c.onSurface,
                           ),
-                          icon: const Icon(Icons.add_rounded, size: 18),
-                          label: const Text('Buat Paket'),
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 4),
+                        Text(
+                          'Susun stiker dari foto, GIF, video audio, atau teks Brat.',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12.5,
+                            color: c.onSurfaceVariant,
+                            height: 1.4,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        SizedBox(
+                          height: 44,
+                          child: FilledButton.icon(
+                            key: const Key('koleksi_create_pack_cta'),
+                            onPressed: widget.onCreatePackTap,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: c.primary,
+                              foregroundColor: c.onPrimary,
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius:
+                                    BorderRadius.circular(_outerRadius),
+                              ),
+                            ),
+                            icon: const Icon(Icons.add_rounded, size: 18),
+                            label: const Text('Buat Paket'),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
             ],
           ),
+        ),
         );
       },
     );
@@ -1217,58 +1242,65 @@ class _KoleksiTabState extends State<KoleksiTab> {
       onAction = widget.onCreatePackTap;
     }
 
-    return Container(
-      key: const Key('koleksi_empty_state'),
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: c.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(_outerRadius),
-        border: Border.all(color: _hairline(c, isDark)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.2,
-              color: c.onSurface,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            body,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 12.5,
-              color: c.onSurfaceVariant,
-              height: 1.45,
-            ),
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            height: 38,
-            child: OutlinedButton(
-              onPressed: onAction,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: c.onSurface,
-                side: BorderSide(color: _hairline(c, isDark, active: true)),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(_outerRadius),
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-              ),
-              child: Text(
-                actionLabel,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                ),
+    return StickoSnowCap(
+      borderRadius: _outerRadius,
+      thickness: 8.0,
+      overlap: 1.8,
+      seed: 502,
+      isActive: widget.isActive,
+      child: Container(
+        key: const Key('koleksi_empty_state'),
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: c.surfaceContainerLowest,
+          borderRadius: BorderRadius.circular(_outerRadius),
+          border: Border.all(color: _hairline(c, isDark)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.2,
+                color: c.onSurface,
               ),
             ),
-          ),
-        ],
+            const SizedBox(height: 6),
+            Text(
+              body,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 12.5,
+                color: c.onSurfaceVariant,
+                height: 1.45,
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              height: 38,
+              child: OutlinedButton(
+                onPressed: onAction,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: c.onSurface,
+                  side: BorderSide(color: _hairline(c, isDark, active: true)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(_outerRadius),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                ),
+                child: Text(
+                  actionLabel,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1384,20 +1416,27 @@ class _KoleksiTabState extends State<KoleksiTab> {
         _manager.calculateStorageBytes(packIdentifier: pack.identifier);
     final coverFile = _resolvePackCover(pack);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: c.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(_outerRadius),
-        border: Border.all(
-          color: isSelected ? c.primary : _hairline(c, isDark),
-          width: isSelected ? 1.5 : 1.0,
+    return StickoSnowCap(
+      borderRadius: _outerRadius,
+      thickness: 7.5,
+      overlap: 1.5,
+      chunkSize: 14,
+      seed: 600 + (pack.identifier.hashCode.abs() % 500),
+      isActive: widget.isActive,
+      child: Container(
+        decoration: BoxDecoration(
+          color: c.surfaceContainerLowest,
+          borderRadius: BorderRadius.circular(_outerRadius),
+          border: Border.all(
+            color: isSelected ? c.primary : _hairline(c, isDark),
+            width: isSelected ? 1.5 : 1.0,
+          ),
         ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: ValueKey('koleksi_pack_card_${pack.identifier}'),
+        clipBehavior: Clip.antiAlias,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: ValueKey('koleksi_pack_card_${pack.identifier}'),
           borderRadius: BorderRadius.circular(_outerRadius),
           onTap: () => _openPack(pack),
           onLongPress:
@@ -1573,6 +1612,7 @@ class _KoleksiTabState extends State<KoleksiTab> {
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -1589,20 +1629,27 @@ class _KoleksiTabState extends State<KoleksiTab> {
     final packBytes =
         _manager.calculateStorageBytes(packIdentifier: pack.identifier);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: c.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(_outerRadius),
-        border: Border.all(
-          color: isSelected ? c.primary : _hairline(c, isDark),
-          width: isSelected ? 1.5 : 1.0,
+    return StickoSnowCap(
+      borderRadius: _outerRadius,
+      thickness: 8.5,
+      overlap: 2.0,
+      chunkSize: 18,
+      seed: 650 + (pack.identifier.hashCode.abs() % 500),
+      isActive: widget.isActive,
+      child: Container(
+        decoration: BoxDecoration(
+          color: c.surfaceContainerLowest,
+          borderRadius: BorderRadius.circular(_outerRadius),
+          border: Border.all(
+            color: isSelected ? c.primary : _hairline(c, isDark),
+            width: isSelected ? 1.5 : 1.0,
+          ),
         ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: ValueKey('koleksi_pack_card_${pack.identifier}'),
+        clipBehavior: Clip.antiAlias,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: ValueKey('koleksi_pack_card_${pack.identifier}'),
           borderRadius: BorderRadius.circular(_outerRadius),
           onTap: () => _openPack(pack),
           onLongPress:
@@ -1886,6 +1933,7 @@ class _KoleksiTabState extends State<KoleksiTab> {
           ),
         ),
       ),
+    ),
     );
   }
 }

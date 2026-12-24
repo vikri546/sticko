@@ -19,6 +19,7 @@ import 'package:sticker_flutter/ui/widgets/app_notification.dart';
 import 'package:sticker_flutter/ui/widgets/floating_pill_nav_bar.dart';
 import 'package:sticker_flutter/ui/widgets/permission_dialogs.dart';
 import 'package:sticker_flutter/ui/widgets/sticko_icons.dart';
+import 'package:sticker_flutter/ui/widgets/sticko_winter_snow.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -55,9 +56,11 @@ void main() {
 
     CreatorProfileService().resetForTesting(customDir: tempDir.path);
     AppPreferencesService().resetForTesting(customDir: tempDir.path);
+    StickoWinterSeason.debugNowOverride = DateTime(2026, 6, 15);
   });
 
   tearDown(() async {
+    StickoWinterSeason.debugNowOverride = null;
     AppNotification.dismiss();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
@@ -545,8 +548,14 @@ void main() {
 
         expect(find.byType(UpdateHistoryScreen), findsOneWidget);
         expect(find.text('Riwayat Update'), findsOneWidget);
+        expect(find.text('Versi 2.0.3+13'), findsOneWidget);
         expect(find.text('Versi 2.0.2+12'), findsOneWidget);
         expect(find.text('Versi 2.0.1+11'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('Versi 1.0.8+9'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.text('Versi 1.0.9+10'), findsOneWidget);
         expect(find.text('Versi 1.0.8+9'), findsOneWidget);
         expect(find.textContaining('Stiker-Anime-1'), findsWidgets);

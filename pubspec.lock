@@ -805,6 +805,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.0.1"
+  winter_theme:
+    dependency: "direct main"
+    description:
+      name: winter_theme
+      sha256: "7c4dbb25d29757e0228283bea2e9a4c39d38a19ca66d5359ce78aaf62ddc4457"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.0"
+  workfire:
+    dependency: "direct main"
+    description:
+      name: workfire
+      sha256: c50337365c66f0780f80af862c2a9c257e9a8e06dda5a6f73ca4b9a26ed5732e
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.2"
   xdg_directories:
     dependency: transitive
     description:

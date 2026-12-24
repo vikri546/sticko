@@ -10,6 +10,7 @@ import 'package:sticker_flutter/services/whatsapp_stickers_service.dart';
 import 'package:sticker_flutter/ui/screens/account_screen.dart';
 import 'package:sticker_flutter/ui/screens/cloud_backup_screen.dart';
 import 'package:sticker_flutter/ui/widgets/app_notification.dart';
+import 'package:sticker_flutter/ui/widgets/sticko_winter_snow.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -43,9 +44,11 @@ void main() {
     CreatorProfileService().resetForTesting(customDir: tempDir.path);
     AppPreferencesService().resetForTesting(customDir: tempDir.path);
     BackupRestoreService().resetForTesting(customDir: backupsDir.path);
+    StickoWinterSeason.debugNowOverride = DateTime(2026, 6, 15);
   });
 
   tearDown(() async {
+    StickoWinterSeason.debugNowOverride = null;
     AppNotification.dismiss();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);

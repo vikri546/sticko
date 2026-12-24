@@ -17,6 +17,7 @@ import 'package:sticker_flutter/ui/widgets/app_notification.dart';
 import 'package:sticker_flutter/ui/widgets/developer_pack_download_button.dart';
 import 'package:sticker_flutter/ui/widgets/sticko_icons.dart';
 import 'package:sticker_flutter/ui/widgets/sticko_pull_to_refresh.dart';
+import 'package:sticker_flutter/ui/widgets/sticko_winter_snow.dart';
 
 /// Main Tab 0 (`Beranda`) faithfully following `beranda_polos_stickers/code.html`:
 /// - Full-width search input
@@ -158,103 +159,115 @@ class _BerandaTabState extends State<BerandaTab> {
         final heroSlides = _buildHeroSlides();
         final developerTemplates = _manager.developerTemplates;
 
-        return SafeArea(
-          bottom: false,
-          child: Column(
-            children: [
-              // 1. Pinned Full-width Search Bar (safely below notch, never overlaps pull-to-refresh)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  StickoTheme.pageHorizontalMargin,
-                  10,
-                  StickoTheme.pageHorizontalMargin,
-                  10,
-                ),
-                child: Container(
-                  key: const Key('beranda_search_bar_container'),
-                  height: 44,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  decoration: BoxDecoration(
-                    color: c.surfaceContainerLowest,
-                    borderRadius: BorderRadius.circular(7),
-                    border: Border.all(
-                      color: c.outlineVariant.withAlpha(75),
-                    ),
+        return StickoWinterSurface(
+          key: const Key('beranda_winter_surface'),
+          isActive: widget.isActive,
+          seed: 2026,
+          child: SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                // 1. Pinned Full-width Search Bar (safely below notch, never overlaps pull-to-refresh)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    StickoTheme.pageHorizontalMargin,
+                    12,
+                    StickoTheme.pageHorizontalMargin,
+                    10,
                   ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.search_rounded,
-                        size: 20,
-                        color: c.outline,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          key: const Key('beranda_search_input'),
-                          controller: _searchController,
-                          focusNode: _searchFocusNode,
-                          textInputAction: TextInputAction.search,
-                          textAlignVertical: TextAlignVertical.center,
-                          onSubmitted: _openSearch,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 13,
-                            height: 1.2,
-                            color: c.onSurface,
-                          ),
-                          decoration: InputDecoration(
-                            isDense: true,
-                            hintText: 'Cari stiker, ekspresi, #tagar...',
-                            hintStyle: GoogleFonts.plusJakartaSans(
-                              fontSize: 12.5,
-                              height: 1.2,
-                              color: c.outline,
-                            ),
-                            border: InputBorder.none,
-                            contentPadding: EdgeInsets.zero,
-                          ),
+                  child: StickoSnowCap(
+                    borderRadius: 7,
+                    thickness: 6.5,
+                    overlap: 1.5,
+                    chunkSize: 16,
+                    seed: 101,
+                    isActive: widget.isActive,
+                    child: Container(
+                      key: const Key('beranda_search_bar_container'),
+                      height: 44,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: c.surfaceContainerLowest,
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(
+                          color: c.outlineVariant.withAlpha(75),
                         ),
                       ),
-                      ValueListenableBuilder<TextEditingValue>(
-                        valueListenable: _searchController,
-                        builder: (context, value, _) {
-                          final showClose = value.text.isNotEmpty ||
-                              _searchFocusNode.hasFocus;
-                          if (!showClose) return const SizedBox.shrink();
-                          return InkWell(
-                            key: const Key('beranda_search_clear_btn'),
-                            borderRadius: BorderRadius.circular(14),
-                            onTap: _clearAndExitSearch,
-                            child: Padding(
-                              padding: const EdgeInsets.all(4),
-                              child: Icon(
-                                Icons.close_rounded,
-                                size: 18,
-                                color: c.onSurfaceVariant,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.search_rounded,
+                            size: 20,
+                            color: c.outline,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              key: const Key('beranda_search_input'),
+                              controller: _searchController,
+                              focusNode: _searchFocusNode,
+                              textInputAction: TextInputAction.search,
+                              textAlignVertical: TextAlignVertical.center,
+                              onSubmitted: _openSearch,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13,
+                                height: 1.2,
+                                color: c.onSurface,
+                              ),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                hintText: 'Cari stiker, ekspresi, #tagar...',
+                                hintStyle: GoogleFonts.plusJakartaSans(
+                                  fontSize: 12.5,
+                                  height: 1.2,
+                                  color: c.outline,
+                                ),
+                                border: InputBorder.none,
+                                contentPadding: EdgeInsets.zero,
                               ),
                             ),
-                          );
-                        },
+                          ),
+                          ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: _searchController,
+                            builder: (context, value, _) {
+                              final showClose = value.text.isNotEmpty ||
+                                  _searchFocusNode.hasFocus;
+                              if (!showClose) return const SizedBox.shrink();
+                              return InkWell(
+                                key: const Key('beranda_search_clear_btn'),
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: _clearAndExitSearch,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(4),
+                                  child: Icon(
+                                    Icons.close_rounded,
+                                    size: 18,
+                                    color: c.onSurfaceVariant,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
 
-              // 2. Scrollable Beranda Content with Pull-to-Refresh cleanly below Search Bar
-              Expanded(
-                child: StickoPullToRefresh(
-                  onRefresh: () => _manager.refreshInstalledStatuses(),
-                  child: ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(
-                      StickoTheme.pageHorizontalMargin,
-                      6,
-                      StickoTheme.pageHorizontalMargin,
-                      116,
-                    ),
-                    children: [
+                // 2. Scrollable Beranda Content with Pull-to-Refresh cleanly below Search Bar
+                Expanded(
+                  child: StickoPullToRefresh(
+                    onRefresh: () => _manager.refreshInstalledStatuses(),
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(
+                        StickoTheme.pageHorizontalMargin,
+                        12,
+                        StickoTheme.pageHorizontalMargin,
+                        116,
+                      ),
+                      children: [
                       // 2. Hero Highlight Auto-Slide Pack Carousel (keeps page & dot indicator synced across vertical scrolls)
                       if (heroSlides.isNotEmpty)
                         _HeroCarouselSection(
@@ -480,6 +493,7 @@ class _BerandaTabState extends State<BerandaTab> {
               ),
             ],
           ),
+        ),
         );
       },
     );
@@ -490,7 +504,14 @@ class _BerandaTabState extends State<BerandaTab> {
     const inkPrimary = Color(0xFFFFFFFF);
     const inkMuted = Color(0xFFB8BEC9);
 
-    return Container(
+    return StickoSnowCap(
+      borderRadius: 7,
+      thickness: 10.0,
+      overlap: 2.2,
+      onDarkSurface: true,
+      seed: 303,
+      isActive: widget.isActive,
+      child: Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(7),
         gradient: LinearGradient(
@@ -643,6 +664,7 @@ class _BerandaTabState extends State<BerandaTab> {
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -840,12 +862,18 @@ class _BerandaTabState extends State<BerandaTab> {
     final isDownloading = downloadProgress != null;
     final stickerCount = previewAssets.isNotEmpty ? previewAssets.length : 30;
 
-    return StickoCard(
+    return StickoSnowCap(
       borderRadius: 7,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: ValueKey('beranda_pack_card_${template.identifier}'),
+      thickness: 8.5,
+      overlap: 2.0,
+      seed: 200 + (template.identifier.hashCode.abs() % 500),
+      isActive: widget.isActive,
+      child: StickoCard(
+        borderRadius: 7,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: ValueKey('beranda_pack_card_${template.identifier}'),
           onTap: () {
             Navigator.of(context).push(
               MaterialPageRoute(
@@ -1068,6 +1096,7 @@ class _BerandaTabState extends State<BerandaTab> {
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -1076,12 +1105,18 @@ class _BerandaTabState extends State<BerandaTab> {
     final isAdding = _addingPackId == pack.identifier;
     final isDev = DeveloperStickerPacks.isProtectedPack(pack);
 
-    return StickoCard(
+    return StickoSnowCap(
       borderRadius: 7,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: ValueKey('beranda_pack_card_${pack.identifier}'),
+      thickness: 8.5,
+      overlap: 2.0,
+      seed: 250 + (pack.identifier.hashCode.abs() % 500),
+      isActive: widget.isActive,
+      child: StickoCard(
+        borderRadius: 7,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: ValueKey('beranda_pack_card_${pack.identifier}'),
           onTap: () {
             Navigator.of(context).push(
               MaterialPageRoute(
@@ -1287,6 +1322,7 @@ class _BerandaTabState extends State<BerandaTab> {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -1449,27 +1485,34 @@ class _HeroCarouselSectionState extends State<_HeroCarouselSection>
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          key: const Key('beranda_hero_banner_container'),
-          height: 152,
-          decoration: BoxDecoration(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(
-              color: c.outlineVariant.withAlpha(110),
+        StickoSnowCap(
+          borderRadius: 7,
+          thickness: 9.0,
+          overlap: 2.0,
+          seed: 102,
+          isActive: widget.isActive,
+          child: Container(
+            key: const Key('beranda_hero_banner_container'),
+            height: 152,
+            decoration: BoxDecoration(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(
+                color: c.outlineVariant.withAlpha(110),
+              ),
             ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: PageView.builder(
-            key: const PageStorageKey<String>('beranda_hero_pageview'),
-            controller: _pageController,
-            itemCount: widget.slides.length,
-            onPageChanged: (idx) {
-              if (idx != _currentIndex) {
-                setState(() => _currentIndex = idx);
-              }
-            },
-            itemBuilder: (_, idx) => widget.slideBuilder(widget.slides[idx]),
+            clipBehavior: Clip.antiAlias,
+            child: PageView.builder(
+              key: const PageStorageKey<String>('beranda_hero_pageview'),
+              controller: _pageController,
+              itemCount: widget.slides.length,
+              onPageChanged: (idx) {
+                if (idx != _currentIndex) {
+                  setState(() => _currentIndex = idx);
+                }
+              },
+              itemBuilder: (_, idx) => widget.slideBuilder(widget.slides[idx]),
+            ),
           ),
         ),
         const SizedBox(height: 10),

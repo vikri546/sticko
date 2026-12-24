@@ -9,6 +9,7 @@ import 'package:sticker_flutter/services/whatsapp_stickers_service.dart';
 import 'package:sticker_flutter/ui/theme/sticko_theme.dart';
 import 'package:sticker_flutter/ui/widgets/app_notification.dart';
 import 'package:sticker_flutter/ui/widgets/pack_hashtag_picker.dart';
+import 'package:sticker_flutter/ui/widgets/sticko_winter_snow.dart';
 
 enum _PackMediaType {
   staticImage,
@@ -191,29 +192,46 @@ class _CreatePackDialogState extends State<CreatePackDialog> {
     final maxSheetHeight = (mq.size.height - mq.viewInsets.bottom) * 0.92;
 
     return Padding(
-      padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
+      padding: EdgeInsets.only(top: 12, bottom: mq.viewInsets.bottom),
       child: ConstrainedBox(
         constraints: BoxConstraints(
           maxHeight: maxSheetHeight > 280 ? maxSheetHeight : mq.size.height,
         ),
-        child: Container(
-          key: const Key('create_pack_sheet_container'),
-          decoration: BoxDecoration(
-            color: c.surfaceContainerLowest,
-            borderRadius: const BorderRadius.vertical(
-              top: Radius.circular(_sheetRadius),
-            ),
-            border: Border(
-              top: BorderSide(
-                color: isDark
-                    ? Colors.white.withAlpha(20)
-                    : _hairline(c, isDark),
+        child: StickoSnowCap(
+          key: const Key('create_pack_sheet_snowcap'),
+          borderRadius: _sheetRadius,
+          thickness: 10.0,
+          overlap: 2.2,
+          chunkSize: 18,
+          settleTime: const Duration(seconds: 6),
+          seed: 701,
+          child: Container(
+            key: const Key('create_pack_sheet_container'),
+            decoration: BoxDecoration(
+              color: c.surfaceContainerLowest,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(_sheetRadius),
+              ),
+              border: Border(
+                top: BorderSide(
+                  color: isDark
+                      ? Colors.white.withAlpha(20)
+                      : _hairline(c, isDark),
+                ),
               ),
             ),
-          ),
-          child: SafeArea(
-            top: false,
-            child: Column(
+            child: ClipRRect(
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(_sheetRadius),
+              ),
+              child: StickoWinterSurface(
+                key: const Key('create_pack_winter_surface'),
+                numberOfSnowflakes: 32,
+                bottomInset: 0,
+                seed: 2029,
+                child: SafeArea(
+                  top: false,
+                  child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -442,7 +460,7 @@ class _CreatePackDialogState extends State<CreatePackDialog> {
                             color: c.onSurface,
                           ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 10),
                         Row(
                           children: [
                             Expanded(
@@ -455,6 +473,7 @@ class _CreatePackDialogState extends State<CreatePackDialog> {
                                     _selectedType == _PackMediaType.staticImage,
                                 isDark: isDark,
                                 duration: animDuration,
+                                snowSeed: 711,
                                 onTap: () =>
                                     _selectType(_PackMediaType.staticImage),
                               ),
@@ -470,13 +489,14 @@ class _CreatePackDialogState extends State<CreatePackDialog> {
                                     _selectedType == _PackMediaType.animatedGif,
                                 isDark: isDark,
                                 duration: animDuration,
+                                snowSeed: 712,
                                 onTap: () =>
                                     _selectType(_PackMediaType.animatedGif),
                               ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 12),
                         Row(
                           children: [
                             Expanded(
@@ -489,6 +509,7 @@ class _CreatePackDialogState extends State<CreatePackDialog> {
                                     _selectedType == _PackMediaType.videoAudio,
                                 isDark: isDark,
                                 duration: animDuration,
+                                snowSeed: 713,
                                 onTap: () =>
                                     _selectType(_PackMediaType.videoAudio),
                               ),
@@ -496,6 +517,7 @@ class _CreatePackDialogState extends State<CreatePackDialog> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Stack(
+                                clipBehavior: Clip.none,
                                 children: [
                                   SizedBox(
                                     width: double.infinity,
@@ -508,6 +530,7 @@ class _CreatePackDialogState extends State<CreatePackDialog> {
                                           _PackMediaType.bratText,
                                       isDark: isDark,
                                       duration: animDuration,
+                                      snowSeed: 714,
                                       onTap: () =>
                                           _selectType(_PackMediaType.bratText),
                                     ),
@@ -635,12 +658,22 @@ class _CreatePackDialogState extends State<CreatePackDialog> {
           ),
         ),
       ),
+    ),
+    ),
+    ),
     );
   }
 
   Widget _buildCoverRow(StickoColors c, bool isDark) {
-    return Container(
-      key: const Key('create_pack_cover_card'),
+    return StickoSnowCap(
+      borderRadius: _outerRadius,
+      thickness: 6.5,
+      overlap: 1.5,
+      chunkSize: 16,
+      settleTime: const Duration(seconds: 7),
+      seed: 702,
+      child: Container(
+        key: const Key('create_pack_cover_card'),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: c.surfaceContainerLow,
@@ -773,6 +806,7 @@ class _CreatePackDialogState extends State<CreatePackDialog> {
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -834,61 +868,72 @@ class _CreatePackDialogState extends State<CreatePackDialog> {
     required bool isSelected,
     required bool isDark,
     required Duration duration,
+    required int snowSeed,
     required VoidCallback onTap,
   }) {
     final c = StickoColors.of(context);
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        key: key,
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(_outerRadius),
-        child: AnimatedContainer(
-          duration: duration,
-          curve: _uiEase,
-          padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
-          decoration: BoxDecoration(
-            color: isSelected ? c.primary : c.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(_outerRadius),
-            border: Border.all(
-              color: isSelected ? c.primary : _hairline(c, isDark),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                size: 19,
-                color: isSelected ? c.onPrimary : c.onSurface,
+    return StickoSnowCap(
+      borderRadius: _outerRadius,
+      thickness: 5.5,
+      overlap: 1.2,
+      chunkSize: 14,
+      settleTime: const Duration(seconds: 7),
+      // Active card uses `c.primary` (black in Light Mode, white in Dark Mode)
+      surfaceIsDark: isSelected ? !isDark : isDark,
+      seed: snowSeed,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: key,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(_outerRadius),
+          child: AnimatedContainer(
+            duration: duration,
+            curve: _uiEase,
+            padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
+            decoration: BoxDecoration(
+              color: isSelected ? c.primary : c.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(_outerRadius),
+              border: Border.all(
+                color: isSelected ? c.primary : _hairline(c, isDark),
               ),
-              const SizedBox(height: 8),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.15,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 19,
                   color: isSelected ? c.onPrimary : c.onSurface,
                 ),
-              ),
-              const SizedBox(height: 1),
-              Text(
-                formatHint,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                  color: isSelected
-                      ? c.onPrimary.withAlpha(185)
-                      : c.onSurfaceVariant,
+                const SizedBox(height: 8),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.15,
+                    color: isSelected ? c.onPrimary : c.onSurface,
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 1),
+                Text(
+                  formatHint,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: isSelected
+                        ? c.onPrimary.withAlpha(185)
+                        : c.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

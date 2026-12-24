@@ -17,7 +17,7 @@
 
 <p>
   <a href="#download">Download</a> &middot;
-  <a href="#whats-new-in-v202">What's New</a> &middot;
+  <a href="#whats-new-in-v203">What's New</a> &middot;
   <a href="#features">Features</a> &middot;
   <a href="#preview">Preview</a> &middot;
   <a href="#whatsapp-chatbot">WhatsApp Bot</a> &middot;
@@ -32,14 +32,14 @@
 
 ## Download
 
-Download the latest APK (`v2.0.2+12` / `sticko-9`) directly from [GitHub Releases](https://github.com/vikri546/sticko/releases/latest), follow daily audio stickers and release announcements on the [Sticko WhatsApp Channel](https://whatsapp.com/channel/0029VbAljqF90x2s4eNaCk0A), or inspect release metadata in [`version.json`](version.json).
+Download the latest APK (`v2.0.3+13` / `sticko-10`) directly from [GitHub Releases](https://github.com/vikri546/sticko/releases/latest), follow daily audio stickers and release announcements on the [Sticko WhatsApp Channel](https://whatsapp.com/channel/0029VbAljqF90x2s4eNaCk0A), or inspect release metadata in [`version.json`](version.json).
 
-## What's New in v2.0.2
+## What's New in v2.0.3
 
+- **Automatic Seasonal Themes (Winter & New Year):** Sticko automatically activates a gentle falling-snow & snow-cap Winter theme (**Dec 24–27**) and a pure fireworks New Year theme without year text (**Dec 31–Jan 1**) across Home, Collection, Profile, and the Create Pack modal, calibrated for Light and Dark Mode and reverting automatically to the standard monochrome theme on all other dates.
 - **Background Status Bar Notifications:** Native Android `JobScheduler` monitors both APK updates and Termux WhatsApp Chatbot status/actions automatically without opening Sticko, surviving reboots and respecting notification toggles and quiet hours.
 - **30-Second Sound Stickers & Termux Always-On:** WhatsApp Chatbot supports sound stickers (`!sa` and `!postch`) up to 30 seconds with frame-accurate A/V sync, higher-quality adaptive WebP encoding, structured terminal logs, `.env` admin security, and auto-restarting Termux keep-alive scripts.
-- **Sticko 2.0 Interface & 4 Pack Types:** Monochrome editorial UI across Home, Collection, Sticker Editor, Duplicate Scanner, Profile, and OTA Update dialog, supporting **Static**, **Animated** (`GIF`), **Audio** (`MP4`), and **Brat** (`1:1` text-style) packs plus an in-app launcher logo switcher.
-- **On-Demand Curated Developer Packs & Offline Duplicate Scanner:** Browse and download curated packs (`Stiker-Kucing-1`, `Stiker-Anime-1`, `Stiker-Kartun-1`, `Stiker-Gif-1`, `Stiker-Gif-2`) with auto `1:1` crop and progress bar controls, plus offline visual duplicate scanning.
+- **Sticko 2.0 Interface & Curated Developer Packs:** Monochrome editorial UI supporting **Static**, **Animated** (`GIF`), **Audio** (`MP4`), and **Brat** packs, on-demand curated packs (`Stiker-Kucing-1` through `Stiker-Gif-2`) with auto `1:1` crop, offline duplicate scanning, and an in-app launcher logo switcher.
 
 ## Features
 
@@ -83,7 +83,7 @@ Sticko includes an optional self-hosted WhatsApp sticker & media studio bot unde
 | Framework | [Flutter](https://flutter.dev) ([Dart](https://dart.dev) `>=3.11.0`) |
 | Native Android | [Kotlin](https://kotlinlang.org) (`MethodChannel`, [`MainActivity`](android/app/src/main/kotlin/com/pkri/sticko/MainActivity.kt), [`StickerContentProvider`](android/app/src/main/kotlin/com/pkri/sticko/StickerContentProvider.kt), [`BackgroundUpdateCheckJobService`](android/app/src/main/kotlin/com/pkri/sticko/BackgroundUpdateCheckJobService.kt)) |
 | Media & Archives | [`image`](https://pub.dev/packages/image), [`image_picker`](https://pub.dev/packages/image_picker), [`file_picker`](https://pub.dev/packages/file_picker), [`archive`](https://pub.dev/packages/archive) |
-| Utilities | [`permission_handler`](https://pub.dev/packages/permission_handler), [`open_filex`](https://pub.dev/packages/open_filex), [`url_launcher`](https://pub.dev/packages/url_launcher), [`crypto`](https://pub.dev/packages/crypto) |
+| Utilities | [`permission_handler`](https://pub.dev/packages/permission_handler), [`open_filex`](https://pub.dev/packages/open_filex), [`url_launcher`](https://pub.dev/packages/url_launcher), [`crypto`](https://pub.dev/packages/crypto), [`winter_theme`](https://pub.dev/packages/winter_theme), [`workfire`](https://pub.dev/packages/workfire) |
 | Companion Bot | [Node.js](https://nodejs.org) (`>=18`), [Baileys](https://github.com/WhiskeySockets/Baileys), [FFmpeg](https://ffmpeg.org) |
 
 ## Getting Started
@@ -128,5 +128,5 @@ sticko/
 │   └── ui/                                        # Sticko 2.0 screens and reusable widgets
 ├── test/                                          # Flutter unit and widget tests
 ├── audio_bot_server.json                          # Active WhatsApp audio-bot bridge manifest
-└── version.json                                   # Remote release & changelog manifest (v2.0.2+12)
+└── version.json                                   # Remote release & changelog manifest (v2.0.3+13)
 ```

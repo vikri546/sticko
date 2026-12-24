@@ -325,9 +325,8 @@ void main() {
       final changelog = AppUpdateService.parseChangelog(data);
       expect(changelog, isNotEmpty);
       expect(changelog, equals(AppUpdateService.defaultChangelog));
-      expect(changelog.any((e) => e.toLowerCase().contains('latar belakang')), isTrue);
-      expect(changelog.any((e) => e.toLowerCase().contains('30 detik')), isTrue);
-      expect(changelog.any((e) => e.toLowerCase().contains('always-on')), isTrue);
+      expect(changelog.any((e) => e.toLowerCase().contains('winter')), isTrue);
+      expect(changelog.any((e) => e.toLowerCase().contains('tahun baru')), isTrue);
       expect(changelog.any((e) => e.toLowerCase().contains('perbaikan')), isTrue);
     });
 

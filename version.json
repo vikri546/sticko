@@ -1,16 +1,14 @@
 {
-  "latest_version": "2.0.2+12",
+  "latest_version": "2.0.3+13",
   "min_required_version": "1.0.0",
-  "release_tag": "sticko-9",
+  "release_tag": "sticko-10",
   "title": "Pembaruan Sticko Tersedia",
-  "message": "Sticko v2.0.2 telah tersedia dengan notifikasi latar belakang, stiker audio 30 detik, dan stabilitas Chatbot WA.",
+  "message": "Sticko v2.0.3 telah tersedia dengan tema musiman otomatis Winter (24–27 Des) dan Tahun Baru (31 Des – 1 Jan).",
   "changelog": [
-    "Fitur: Notifikasi bilah status latar belakang untuk pembaruan APK & status/aksi Termux Chatbot WA tanpa perlu membuka aplikasi",
-    "Fitur: Dukungan stiker audio hingga 30 detik (!sa & !postch) pada Chatbot WA dengan kualitas WebP tinggi dan sinkronisasi A/V presisi",
-    "Fitur: Stabilitas Always-On Termux (keep-alive WebSocket/tunnel, auto-restart cloudflared & bot, skrip anti-sleep Android, dan log bersih)",
-    "Fitur: Info Channel WhatsApp Sticko pada respons Chatbot WA serta pembaruan dokumentasi Sticko 2.0",
-    "Perbaikan: Pemindahan konfigurasi admin bot ke .env serta sinkronisasi baseline notifikasi agar bebas duplikat"
+    "Fitur: Tema musiman Winter otomatis setiap 24–27 Desember (salju turun & tumpukan salju adaptif di Beranda, Koleksi, Profil, dan Modal Buat Paket)",
+    "Fitur: Tema musiman Tahun Baru otomatis setiap 31 Desember – 1 Januari (kembang api murni tanpa teks tahun dengan palet Light & Dark Mode)",
+    "Perbaikan: Proteksi performa & siklus hidup tema musiman (touch-passthrough, jeda otomatis di tab tidak aktif/latar belakang, transisi tengah malam, dan dukungan reduced motion)"
   ],
-  "apk_url": "https://github.com/vikri546/sticko/releases/download/sticko-9/sticko-app-2.0.2.apk",
+  "apk_url": "https://github.com/vikri546/sticko/releases/download/sticko-10/sticko-app-2.0.3.apk",
   "is_force_update": false
 }

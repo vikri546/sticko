@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sticker_flutter/config/social_links.dart';
+import 'package:sticker_flutter/services/app_preferences_service.dart';
 import 'package:sticker_flutter/ui/screens/account_screen.dart';
+import 'package:sticker_flutter/ui/widgets/sticko_winter_snow.dart';
 import 'package:sticker_flutter/ui/screens/social_support_screen.dart';
 import 'package:sticker_flutter/ui/widgets/app_notification.dart';
 import 'package:sticker_flutter/ui/widgets/social_media_buttons.dart';
@@ -70,6 +72,16 @@ void main() {
   });
 
   group('AccountScreen Social Buttons & Footer Replacement Tests', () {
+    setUp(() {
+      AppPreferencesService().resetForTesting();
+      StickoWinterSeason.debugNowOverride = DateTime(2026, 6, 15);
+    });
+
+    tearDown(() {
+      StickoWinterSeason.debugNowOverride = null;
+      AppPreferencesService().resetForTesting();
+    });
+
     testWidgets('Footer only keeps copyright and moves Social & Support Me into dedicated page', (
       WidgetTester tester,
     ) async {

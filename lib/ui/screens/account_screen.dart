@@ -24,17 +24,20 @@ import 'package:sticker_flutter/ui/theme/sticko_theme.dart';
 import 'package:sticker_flutter/ui/widgets/app_logo_switcher_card.dart';
 import 'package:sticker_flutter/ui/widgets/app_notification.dart';
 import 'package:sticker_flutter/ui/widgets/sticko_icons.dart';
+import 'package:sticker_flutter/ui/widgets/sticko_winter_snow.dart';
 
 /// Main Tab 2 (`Profil`) matching `profil_polos_stickers/code.html` with
 /// Light/Dark capsule toggle, real local stats, all Stitch settings screens,
 /// plus preserved Sticko tools (Duplikat, Perizinan, Cache, Sosmed & Support Me).
 class AccountScreen extends StatefulWidget {
   final bool showAppBar;
+  final bool isActive;
   final void Function(KoleksiFilter filter)? onNavigateToKoleksi;
 
   const AccountScreen({
     super.key,
     this.showAppBar = false,
+    this.isActive = true,
     this.onNavigateToKoleksi,
   });
 
@@ -191,327 +194,377 @@ class _AccountScreenState extends State<AccountScreen> {
 
         return Scaffold(
           backgroundColor: c.surface,
-          body: SafeArea(
-            bottom: false,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(
-                StickoTheme.pageHorizontalMargin,
-                16,
-                StickoTheme.pageHorizontalMargin,
-                116,
-              ),
-              children: [
-                // 1. Header Profil Minimalis Tactile
-                _buildProfileHeaderCard(c),
-                const SizedBox(height: 18),
+          body: StickoWinterSurface(
+            key: const Key('account_winter_surface'),
+            isActive: widget.isActive,
+            bottomInset: widget.showAppBar ? 0 : 82,
+            seed: 2027,
+            child: SafeArea(
+              bottom: false,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(
+                  StickoTheme.pageHorizontalMargin,
+                  18,
+                  StickoTheme.pageHorizontalMargin,
+                  116,
+                ),
+                children: [
+                  // 1. Header Profil Minimalis Tactile
+                  StickoSnowCap(
+                    borderRadius: 16,
+                    thickness: 10.0,
+                    overlap: 2.2,
+                    seed: 401,
+                    isActive: widget.isActive,
+                    child: _buildProfileHeaderCard(c),
+                  ),
+                  const SizedBox(height: 18),
 
-                // 2. Ringkasan Statistik Stiker (3 columns)
-                StickoCard(
-                  showShadow: false,
-                  child: IntrinsicHeight(
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: _buildStatCell(
-                            c: c,
-                            value: '$createdPacks',
-                            label: 'Paket Dibuat',
-                            onTap: () => widget.onNavigateToKoleksi
-                                ?.call(KoleksiFilter.createdByMe),
-                          ),
+                  // 2. Ringkasan Statistik Stiker (3 columns)
+                  StickoSnowCap(
+                    borderRadius: 16,
+                    thickness: 8.5,
+                    overlap: 2.0,
+                    seed: 402,
+                    isActive: widget.isActive,
+                    child: StickoCard(
+                      showShadow: false,
+                      child: IntrinsicHeight(
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _buildStatCell(
+                                c: c,
+                                value: '$createdPacks',
+                                label: 'Paket Dibuat',
+                                onTap: () => widget.onNavigateToKoleksi
+                                    ?.call(KoleksiFilter.createdByMe),
+                              ),
+                            ),
+                            VerticalDivider(
+                              width: 1,
+                              thickness: 1,
+                              color: c.surfaceContainerLow,
+                            ),
+                            Expanded(
+                              child: _buildStatCell(
+                                c: c,
+                                value: '$totalStickers',
+                                label: 'Total Stiker',
+                                onTap: () => widget.onNavigateToKoleksi
+                                    ?.call(KoleksiFilter.saved),
+                              ),
+                            ),
+                            VerticalDivider(
+                              width: 1,
+                              thickness: 1,
+                              color: c.surfaceContainerLow,
+                            ),
+                            Expanded(
+                              child: _buildStatCell(
+                                c: c,
+                                value: '$installedPacks',
+                                label: 'Terpasang di WA',
+                                onTap: () => widget.onNavigateToKoleksi
+                                    ?.call(KoleksiFilter.inWhatsApp),
+                              ),
+                            ),
+                          ],
                         ),
-                        VerticalDivider(
-                          width: 1,
-                          thickness: 1,
-                          color: c.surfaceContainerLow,
-                        ),
-                        Expanded(
-                          child: _buildStatCell(
-                            c: c,
-                            value: '$totalStickers',
-                            label: 'Total Stiker',
-                            onTap: () => widget.onNavigateToKoleksi
-                                ?.call(KoleksiFilter.saved),
-                          ),
-                        ),
-                        VerticalDivider(
-                          width: 1,
-                          thickness: 1,
-                          color: c.surfaceContainerLow,
-                        ),
-                        Expanded(
-                          child: _buildStatCell(
-                            c: c,
-                            value: '$installedPacks',
-                            label: 'Terpasang di WA',
-                            onTap: () => widget.onNavigateToKoleksi
-                                ?.call(KoleksiFilter.inWhatsApp),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 22),
+                  const SizedBox(height: 22),
 
-                // 3. Layanan WhatsApp (Chatbot & Channel resmi Sticko)
-                Text(
-                  'Layanan WhatsApp',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: c.onSurface,
+                  // 3. Layanan WhatsApp (Chatbot & Channel resmi Sticko)
+                  Text(
+                    'Layanan WhatsApp',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: c.onSurface,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                StickoCard(
-                  showShadow: false,
-                  child: Column(
-                    children: [
-                      StickoMenuRow(
-                        key: const Key('explore_chatbot_button'),
-                        icon: Icons.smart_toy_outlined,
-                        leadingIcon: WhatsAppLogo(
-                          variant: WhatsAppLogoVariant.bot,
-                          size: 22,
-                          color: c.onSurface,
-                        ),
-                        title: 'Chatbot WhatsApp Sticko',
-                        subtitle: 'Bot WA • 19:00–21:00 WIB',
-                        onTap: _openWhatsAppChatbotChooser,
-                      ),
-                      const StickoDivider(),
-                      StickoMenuRow(
-                        key: const Key('account_wa_channel_button'),
-                        icon: Icons.campaign_outlined,
-                        leadingIcon: WhatsAppLogo(
-                          variant: WhatsAppLogoVariant.official,
-                          size: 22,
-                          color: c.onSurface,
-                        ),
-                        title: 'Channel WhatsApp Sticko',
-                        subtitle: 'Stiker Audio & Info update Sticko',
-                        onTap: _openWhatsAppChannel,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 22),
-
-                // 4. Pengaturan & Integrasi
-                Text(
-                  'Pengaturan & Integrasi',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: c.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                StickoCard(
-                  showShadow: false,
-                  child: Column(
-                    children: [
-                      StickoMenuRow(
-                        icon: Icons.sync_alt_rounded,
-                        title: 'Integrasi WhatsApp',
-                        subtitle: 'Pilih target WhatsApp',
-                        onTap: () => Navigator.of(context).push(
-                          WhatsAppConnectionScreen.route(),
-                        ),
-                      ),
-                      const StickoDivider(),
-                      StickoMenuRow(
-                        icon: Icons.hd_outlined,
-                        title: 'Kualitas Ekspor',
-                        subtitle: _prefs.exportQualityPreset.title,
-                        onTap: () => Navigator.of(context).push(
-                          ExportQualityScreen.route(),
-                        ),
-                      ),
-                      const StickoDivider(),
-                      StickoMenuRow(
-                        icon: Icons.cloud_sync_outlined,
-                        title: 'Backup & Cloud',
-                        subtitle: _formatLastBackup(),
-                        onTap: () => Navigator.of(context).push(
-                          CloudBackupScreen.route(),
-                        ),
-                      ),
-                      const StickoDivider(),
-                      StickoMenuRow(
-                        icon: Icons.notifications_active_outlined,
-                        title: 'Notifikasi',
-                        subtitle: 'Info update & stiker',
-                        onTap: () => Navigator.of(context).push(
-                          NotificationSettingsScreen.route(),
-                        ),
-                      ),
-                      const StickoDivider(),
-                      _buildThemeToggleRow(c),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 22),
-
-                // 4. Alat & Sistem (preserved existing Sticko features in Stitch style)
-                Text(
-                  'Alat & Sistem',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: c.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                StickoCard(
-                  showShadow: false,
-                  child: Column(
-                    children: [
-                      StickoMenuRow(
-                        icon: Icons.copy_all_rounded,
-                        title: 'Pindai Stiker Duplikat',
-                        subtitle: 'Kelola stiker kembar',
-                        onTap: () => Navigator.of(context).push(
-                          DuplicateStickersScreen.route(),
-                        ),
-                      ),
-                      const StickoDivider(),
-                      StickoMenuRow(
-                        icon: Icons.admin_panel_settings_outlined,
-                        title: 'Perizinan & Preferensi',
-                        subtitle: 'Galeri, kamera & notif',
-                        onTap: () => Navigator.of(context).push(
-                          PermissionsPreferencesScreen.route(),
-                        ),
-                      ),
-                      const StickoDivider(),
-                      StickoMenuRow(
-                        icon: Icons.cleaning_services_outlined,
-                        title: 'Bersihkan Cache',
-                        subtitle: 'Ukuran: $_cacheSizeText',
-                        trailing: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: c.surfaceContainer,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            'Bersihkan',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
+                  const SizedBox(height: 12),
+                  StickoSnowCap(
+                    borderRadius: 16,
+                    thickness: 8.5,
+                    overlap: 2.0,
+                    seed: 403,
+                    isActive: widget.isActive,
+                    child: StickoCard(
+                      showShadow: false,
+                      child: Column(
+                        children: [
+                          StickoMenuRow(
+                            key: const Key('explore_chatbot_button'),
+                            icon: Icons.smart_toy_outlined,
+                            leadingIcon: WhatsAppLogo(
+                              variant: WhatsAppLogoVariant.bot,
+                              size: 22,
                               color: c.onSurface,
                             ),
+                            title: 'Chatbot WhatsApp Sticko',
+                            subtitle: 'Bot WA • 19:00–21:00 WIB',
+                            onTap: _openWhatsAppChatbotChooser,
                           ),
-                        ),
-                        onTap: _clearCache,
+                          const StickoDivider(),
+                          StickoMenuRow(
+                            key: const Key('account_wa_channel_button'),
+                            icon: Icons.campaign_outlined,
+                            leadingIcon: WhatsAppLogo(
+                              variant: WhatsAppLogoVariant.official,
+                              size: 22,
+                              color: c.onSurface,
+                            ),
+                            title: 'Channel WhatsApp Sticko',
+                            subtitle: 'Stiker Audio & Info update Sticko',
+                            onTap: _openWhatsAppChannel,
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 22),
-
-                // 5. Pusat Bantuan & Info
-                Text(
-                  'Pusat Bantuan & Info',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: c.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                StickoCard(
-                  showShadow: false,
-                  child: Column(
-                    children: [
-                      StickoMenuRow(
-                        icon: Icons.quiz_outlined,
-                        title: 'FAQ & Panduan Kreator',
-                        subtitle: 'Panduan & tips stiker',
-                        onTap: () => Navigator.of(context).push(
-                          FaqGuideScreen.route(),
-                        ),
-                      ),
-                      const StickoDivider(),
-                      StickoMenuRow(
-                        icon: Icons.history_rounded,
-                        title: 'Riwayat Update',
-                        subtitle: 'Catatan rilis versi',
-                        onTap: () => Navigator.of(context).push(
-                          UpdateHistoryScreen.route(),
-                        ),
-                      ),
-                      const StickoDivider(),
-                      StickoMenuRow(
-                        key: const Key('social_support_menu_button'),
-                        icon: Icons.favorite_outline_rounded,
-                        title: 'Sosmed & Support Me',
-                        subtitle: 'Media sosial & dukungan kreator',
-                        onTap: () => Navigator.of(context).push(
-                          SocialSupportScreen.route(),
-                        ),
-                      ),
-                      const StickoDivider(),
-                      StickoMenuRow(
-                        icon: Icons.info_outline_rounded,
-                        leadingIcon: const StickoBrandLogo(
-                          size: 32,
-                          borderRadius: 8,
-                        ),
-                        title: 'Sticko',
-                        subtitle: 'v$_currentAppVersion • Stabil',
-                        trailing: _isCheckingUpdate
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: c.surfaceContainer,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  'Terbaru',
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: c.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                        onTap: _checkForUpdate,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 24),
-
-                // 6. Tampilan Logo APK
-                const AppLogoSwitcherSection(),
-                const SizedBox(height: 20),
-
-                // 7. Footer Copyright
-                Center(
-                  child: Text(
-                    '© ${DateTime.now().year} Sticko. All rights reserved.',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 11,
-                      color: c.outline,
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 22),
+
+                  // 4. Pengaturan & Integrasi
+                  Text(
+                    'Pengaturan & Integrasi',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: c.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  StickoSnowCap(
+                    borderRadius: 16,
+                    thickness: 8.5,
+                    overlap: 2.0,
+                    seed: 404,
+                    isActive: widget.isActive,
+                    child: StickoCard(
+                      showShadow: false,
+                      child: Column(
+                        children: [
+                          StickoMenuRow(
+                            icon: Icons.sync_alt_rounded,
+                            title: 'Integrasi WhatsApp',
+                            subtitle: 'Pilih target WhatsApp',
+                            onTap: () => Navigator.of(context).push(
+                              WhatsAppConnectionScreen.route(),
+                            ),
+                          ),
+                          const StickoDivider(),
+                          StickoMenuRow(
+                            icon: Icons.hd_outlined,
+                            title: 'Kualitas Ekspor',
+                            subtitle: _prefs.exportQualityPreset.title,
+                            onTap: () => Navigator.of(context).push(
+                              ExportQualityScreen.route(),
+                            ),
+                          ),
+                          const StickoDivider(),
+                          StickoMenuRow(
+                            icon: Icons.cloud_sync_outlined,
+                            title: 'Backup & Cloud',
+                            subtitle: _formatLastBackup(),
+                            onTap: () => Navigator.of(context).push(
+                              CloudBackupScreen.route(),
+                            ),
+                          ),
+                          const StickoDivider(),
+                          StickoMenuRow(
+                            icon: Icons.notifications_active_outlined,
+                            title: 'Notifikasi',
+                            subtitle: 'Info update & stiker',
+                            onTap: () => Navigator.of(context).push(
+                              NotificationSettingsScreen.route(),
+                            ),
+                          ),
+                          const StickoDivider(),
+                          _buildThemeToggleRow(c),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+
+                  // 4. Alat & Sistem (preserved existing Sticko features in Stitch style)
+                  Text(
+                    'Alat & Sistem',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: c.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  StickoSnowCap(
+                    borderRadius: 16,
+                    thickness: 8.5,
+                    overlap: 2.0,
+                    seed: 405,
+                    isActive: widget.isActive,
+                    child: StickoCard(
+                      showShadow: false,
+                      child: Column(
+                        children: [
+                          StickoMenuRow(
+                            icon: Icons.copy_all_rounded,
+                            title: 'Pindai Stiker Duplikat',
+                            subtitle: 'Kelola stiker kembar',
+                            onTap: () => Navigator.of(context).push(
+                              DuplicateStickersScreen.route(),
+                            ),
+                          ),
+                          const StickoDivider(),
+                          StickoMenuRow(
+                            icon: Icons.admin_panel_settings_outlined,
+                            title: 'Perizinan & Preferensi',
+                            subtitle: 'Galeri, kamera & notif',
+                            onTap: () => Navigator.of(context).push(
+                              PermissionsPreferencesScreen.route(),
+                            ),
+                          ),
+                          const StickoDivider(),
+                          StickoMenuRow(
+                            icon: Icons.cleaning_services_outlined,
+                            title: 'Bersihkan Cache',
+                            subtitle: 'Ukuran: $_cacheSizeText',
+                            trailing: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: c.surfaceContainer,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                'Bersihkan',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: c.onSurface,
+                                ),
+                              ),
+                            ),
+                            onTap: _clearCache,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+
+                  // 5. Pusat Bantuan & Info
+                  Text(
+                    'Pusat Bantuan & Info',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: c.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  StickoSnowCap(
+                    borderRadius: 16,
+                    thickness: 9.0,
+                    overlap: 2.0,
+                    seed: 406,
+                    isActive: widget.isActive,
+                    child: StickoCard(
+                      showShadow: false,
+                      child: Column(
+                        children: [
+                          StickoMenuRow(
+                            icon: Icons.quiz_outlined,
+                            title: 'FAQ & Panduan Kreator',
+                            subtitle: 'Panduan & tips stiker',
+                            onTap: () => Navigator.of(context).push(
+                              FaqGuideScreen.route(),
+                            ),
+                          ),
+                          const StickoDivider(),
+                          StickoMenuRow(
+                            icon: Icons.history_rounded,
+                            title: 'Riwayat Update',
+                            subtitle: 'Catatan rilis versi',
+                            onTap: () => Navigator.of(context).push(
+                              UpdateHistoryScreen.route(),
+                            ),
+                          ),
+                          const StickoDivider(),
+                          StickoMenuRow(
+                            key: const Key('social_support_menu_button'),
+                            icon: Icons.favorite_outline_rounded,
+                            title: 'Sosmed & Support Me',
+                            subtitle: 'Media sosial & dukungan kreator',
+                            onTap: () => Navigator.of(context).push(
+                              SocialSupportScreen.route(),
+                            ),
+                          ),
+                          const StickoDivider(),
+                          StickoMenuRow(
+                            icon: Icons.info_outline_rounded,
+                            leadingIcon: const StickoBrandLogo(
+                              size: 32,
+                              borderRadius: 8,
+                            ),
+                            title: 'Sticko',
+                            subtitle: 'v$_currentAppVersion • Stabil',
+                            trailing: _isCheckingUpdate
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: c.surfaceContainer,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      'Terbaru',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: c.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                            onTap: _checkForUpdate,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+
+                  // 6. Tampilan Logo APK
+                  const AppLogoSwitcherSection(),
+                  const SizedBox(height: 20),
+
+                  // 7. Footer Copyright
+                  Center(
+                    child: Text(
+                      '© ${DateTime.now().year} Sticko. All rights reserved.',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11,
+                        color: c.outline,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         );
