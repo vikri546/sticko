@@ -91,6 +91,10 @@ test('30-second audio sticker (!sa) up to 920 KB and 15-second animated sticker 
       totalMs30 >= 27_500 && totalMs30 <= 31_000,
       `Expected ~30s animated duration (not cut at 15s), got ${totalMs30}ms`,
     );
+    assert.ok(
+      frames30.length >= 360,
+      `Expected smooth >=12 FPS (>=360 frames) on 30s sound sticker, got ${frames30.length} frames`,
+    );
     assert.equal(opus30.actualSeconds, 30, 'Opus audio must retain full 30 seconds');
 
     const [vid30Buf, vid15Buf] = await Promise.all([

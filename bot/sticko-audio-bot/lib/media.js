@@ -322,6 +322,7 @@ export async function convertImageToStaticWebpBuffer(inputPath, workDir) {
 // inter-frame delta smearing (-12 to -22 dB PSNR collapse) at smooth 24-30 FPS under 500 KB.
 // `libwebp` writes clean independent VP8 frames (zero ghosting drift) so 20-30 FPS stays crisp.
 let preferredAnimatedWebpCodec = null;
+let img2webpAvailable = null;
 
 async function resolveAnimatedWebpCodec() {
   if (preferredAnimatedWebpCodec) return preferredAnimatedWebpCodec;
@@ -337,6 +338,18 @@ async function resolveAnimatedWebpCodec() {
     preferredAnimatedWebpCodec = 'libwebp';
   }
   return preferredAnimatedWebpCodec;
+}
+
+// Optional `img2webp` (from `libwebp`) enables bounded-keyframe sub-frame compression for 16-30s clips.
+async function hasImg2Webp() {
+  if (img2webpAvailable !== null) return img2webpAvailable;
+  try {
+    await runBin('img2webp', ['-version']);
+    img2webpAvailable = true;
+  } catch (_) {
+    img2webpAvailable = false;
+  }
+  return img2webpAvailable;
 }
 
 // FFmpeg's `webp` muxer with `-vcodec libwebp` emits full-canvas ANMF frames with flags=0x00
@@ -367,6 +380,83 @@ function resolveTargetStickerFps(sourceFps) {
   return Math.max(8, Math.min(Number(sourceFps.toFixed(2)), 30));
 }
 
+function buildStickerVideoFilter({ fps, scale, isFullSquare, denoise = false }) {
+  // Always preserve full 512px display size (never shrink into a small floating box with thick padding).
+  // Use `fps=...:start_time=0:round=near` so video PTS starts at exact t=0 matching audio `first_pts=0`,
+  // and `bgra`/`rgba` + `accurate_rnd+full_chroma_int` so BT.709 videos never suffer BT.601 color shift.
+  const fpsFilter = `fps=${fps}:start_time=0:round=near`;
+  const crispFlags = 'lanczos+accurate_rnd+full_chroma_int';
+  const softUpFlags = 'bicubic+accurate_rnd+full_chroma_int';
+  const cleanFilter = denoise ? ',hqdn3d=1.5:1.2:2.5:2' : '';
+  if (isFullSquare) {
+    return scale >= 512
+      ? `${fpsFilter},scale=512:512:flags=${crispFlags}${cleanFilter},format=bgra`
+      : `${fpsFilter},scale=${scale}:${scale}:flags=area${cleanFilter},scale=512:512:flags=${softUpFlags},format=bgra`;
+  }
+  return scale >= 512
+    ? `${fpsFilter},scale=512:512:force_original_aspect_ratio=decrease:flags=${crispFlags}${cleanFilter},format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`
+    : `${fpsFilter},scale=${scale}:${scale}:force_original_aspect_ratio=decrease:flags=area${cleanFilter},scale=512:512:force_original_aspect_ratio=decrease:flags=${softUpFlags},format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`;
+}
+
+async function encodeAnimatedStickerWithImg2Webp({
+  inputPath,
+  workDir,
+  fps,
+  scale,
+  q,
+  isFullSquare = false,
+  denoise = false,
+  maxSeconds = MAX_AUDIO_STICKER_DURATION_SECONDS,
+}) {
+  const framesDir = path.join(workDir, `i2w_${Date.now()}_${Math.floor(Math.random() * 1000)}`);
+  await fs.promises.mkdir(framesDir, { recursive: true });
+  try {
+    const vf = buildStickerVideoFilter({ fps, scale, isFullSquare, denoise });
+    await runBin('ffmpeg', [
+      '-y',
+      '-i',
+      inputPath,
+      '-an',
+      '-t',
+      String(maxSeconds),
+      '-vf',
+      vf,
+      path.join(framesDir, 'f_%05d.png'),
+    ]);
+    const files = (await fs.promises.readdir(framesDir))
+      .filter((f) => f.endsWith('.png'))
+      .sort()
+      .map((f) => path.join(framesDir, f));
+    if (files.length === 0) {
+      throw new Error('Tidak ada frame video untuk dikodekan dengan img2webp.');
+    }
+    const frameDelayMs = Math.max(8, Math.round(1000 / fps));
+    const outPath = path.join(workDir, `i2w_${Math.round(fps)}fps_${scale}_${q}_${Date.now()}.webp`);
+    await runBin('img2webp', [
+      '-lossy',
+      '-mixed',
+      '-m',
+      '4',
+      '-kmin',
+      '12',
+      '-kmax',
+      '22',
+      '-d',
+      String(frameDelayMs),
+      '-q',
+      String(q),
+      '-loop',
+      '0',
+      ...files,
+      '-o',
+      outPath,
+    ]);
+    return await fs.promises.readFile(outPath);
+  } finally {
+    await cleanupDir(framesDir);
+  }
+}
+
 async function encodeAnimatedStickerPass({
   inputPath,
   workDir,
@@ -377,30 +467,14 @@ async function encodeAnimatedStickerPass({
   compressionLevel = 6,
   preset = 'picture',
   isFullSquare = false,
+  denoise = false,
   maxSeconds = MAX_STICKER_DURATION_SECONDS,
 }) {
   const outPath = path.join(
     workDir,
     `sticker_${Math.round(fps)}fps_${scale}_${q}_${Date.now()}_${Math.floor(Math.random() * 1000)}.webp`,
   );
-  // Always preserve full 512px display size (never shrink into a small floating box with thick padding).
-  // Use `fps=...:start_time=0:round=near` so video PTS starts at exact t=0 matching audio `first_pts=0`,
-  // and `bgra`/`rgba` + `accurate_rnd+full_chroma_int` so BT.709 videos never suffer BT.601 color shift.
-  const fpsFilter = `fps=${fps}:start_time=0:round=near`;
-  const crispFlags = 'lanczos+accurate_rnd+full_chroma_int';
-  const softUpFlags = 'bicubic+accurate_rnd+full_chroma_int';
-  let vf;
-  if (isFullSquare) {
-    vf =
-      scale >= 512
-        ? `${fpsFilter},scale=512:512:flags=${crispFlags},format=bgra`
-        : `${fpsFilter},scale=${scale}:${scale}:flags=area,scale=512:512:flags=${softUpFlags},format=bgra`;
-  } else {
-    vf =
-      scale >= 512
-        ? `${fpsFilter},scale=512:512:force_original_aspect_ratio=decrease:flags=${crispFlags},format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`
-        : `${fpsFilter},scale=${scale}:${scale}:force_original_aspect_ratio=decrease:flags=area,scale=512:512:force_original_aspect_ratio=decrease:flags=${softUpFlags},format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000`;
-  }
+  const vf = buildStickerVideoFilter({ fps, scale, isFullSquare, denoise });
 
   await runBin('ffmpeg', [
     '-y',
@@ -452,9 +526,10 @@ export async function convertVideoToAnimatedWebpBuffer(
     Math.max(Number(maxSeconds) || MAX_STICKER_DURATION_SECONDS, 0.5),
     MAX_AUDIO_STICKER_DURATION_SECONDS,
   );
-  const [info, codec] = await Promise.all([
+  const [info, codec, useImg2Webp] = await Promise.all([
     probeMediaInfo(inputPath),
     resolveAnimatedWebpCodec(),
+    hasImg2Webp(),
   ]);
   const baseFps = resolveTargetStickerFps(info.fps);
   const rawVideoDuration = info.videoDuration > 0 ? info.videoDuration : info.duration;
@@ -474,24 +549,37 @@ export async function convertVideoToAnimatedWebpBuffer(
   let bestBuf = null;
   const triedKeys = new Set();
 
-  const runPass = async (fps, scale, q) => {
+  const runPass = async (fps, scale, q, { denoise = false, preferImg2Webp = false } = {}) => {
     const roundedFps = Number(fps.toFixed(2));
-    const key = `${roundedFps}_${scale}_${q}`;
+    const key = `${roundedFps}_${scale}_${q}_${denoise ? 1 : 0}_${preferImg2Webp ? 'i2w' : 'ff'}`;
     if (triedKeys.has(key)) return null;
     triedKeys.add(key);
 
-    const buf = await encodeAnimatedStickerPass({
-      inputPath,
-      workDir,
-      codec,
-      fps: roundedFps,
-      scale,
-      q,
-      compressionLevel: 6,
-      preset: 'picture',
-      isFullSquare,
-      maxSeconds: clampedMaxSeconds,
-    });
+    const buf =
+      preferImg2Webp && useImg2Webp
+        ? await encodeAnimatedStickerWithImg2Webp({
+            inputPath,
+            workDir,
+            fps: roundedFps,
+            scale,
+            q,
+            isFullSquare,
+            denoise,
+            maxSeconds: clampedMaxSeconds,
+          })
+        : await encodeAnimatedStickerPass({
+            inputPath,
+            workDir,
+            codec,
+            fps: roundedFps,
+            scale,
+            q,
+            compressionLevel: 6,
+            preset: 'picture',
+            isFullSquare,
+            denoise,
+            maxSeconds: clampedMaxSeconds,
+          });
     if (!bestBuf || buf.byteLength < bestBuf.byteLength) {
       bestBuf = buf;
     }
@@ -559,19 +647,30 @@ export async function convertVideoToAnimatedWebpBuffer(
     }
   }
 
-  // Stage 3: Dense high-motion clips — preserve highest sustainable FPS & resolution within targetMaxBytes.
+  // When `img2webp` is installed on Termux/Linux, sub-frame compression keeps 16-30s clips smooth at 512px
+  if (isLongClip && useImg2Webp) {
+    for (const [fps, q] of [
+      [Math.min(baseFps, 20), 42],
+      [Math.min(baseFps, 15), 34],
+    ]) {
+      const i2wBuf = await runPass(fps, 512, q, { denoise: true, preferImg2Webp: true });
+      if (i2wBuf && i2wBuf.byteLength <= targetMaxBytes) return i2wBuf;
+    }
+  }
+
+  // Stage 3: Dense high-motion clips — prioritize smooth 15-18 FPS (trading resolution slightly) before dropping FPS.
   const stage3Plans = isLongClip
     ? [
-        ...(overshoot <= 2.8 ? [{ fps: Math.min(baseFps, 15), scale: 448, q: 24 }] : []),
-        ...(overshoot <= 3.5 ? [{ fps: Math.min(baseFps, 12), scale: 416, q: 22 }] : []),
-        ...(overshoot <= 4.2 ? [{ fps: Math.min(baseFps, 12), scale: 368, q: 18 }] : []),
-        ...(overshoot <= 4.8 ? [{ fps: Math.min(baseFps, 10), scale: 352, q: 16 }] : []),
-        { fps: Math.min(baseFps, 10), scale: 304, q: 14 },
-        { fps: Math.min(baseFps, 8), scale: 320, q: 14 },
-        { fps: Math.min(baseFps, 8), scale: 272, q: 12 },
-        { fps: Math.min(baseFps, 6), scale: 256, q: 12 },
-        { fps: Math.min(baseFps, 5), scale: 224, q: 9 },
-        { fps: Math.min(baseFps, 4), scale: 192, q: 6 },
+        ...(overshoot <= 3.4 ? [{ fps: Math.min(baseFps, 18), scale: 384, q: 22, denoise: true }] : []),
+        ...(overshoot <= 4.0 ? [{ fps: Math.min(baseFps, 15), scale: 384, q: 20, denoise: true }] : []),
+        ...(overshoot <= 4.8 ? [{ fps: Math.min(baseFps, 15), scale: 336, q: 18, denoise: true }] : []),
+        { fps: Math.min(baseFps, 12), scale: 352, q: 18, denoise: true },
+        { fps: Math.min(baseFps, 12), scale: 304, q: 15, denoise: true },
+        { fps: Math.min(baseFps, 10), scale: 304, q: 14, denoise: true },
+        { fps: Math.min(baseFps, 8), scale: 288, q: 13, denoise: true },
+        { fps: Math.min(baseFps, 6), scale: 256, q: 12, denoise: true },
+        { fps: Math.min(baseFps, 5), scale: 224, q: 9, denoise: true },
+        { fps: Math.min(baseFps, 4), scale: 192, q: 6, denoise: true },
       ]
     : [
         { fps: Math.min(baseFps, 20), scale: 416, q: 26 },
@@ -586,7 +685,7 @@ export async function convertVideoToAnimatedWebpBuffer(
         { fps: Math.min(baseFps, 8), scale: 256, q: 10 },
       ];
   for (const plan of stage3Plans) {
-    const buf = await runPass(plan.fps, plan.scale, plan.q);
+    const buf = await runPass(plan.fps, plan.scale, plan.q, { denoise: Boolean(plan.denoise) });
     if (buf && buf.byteLength <= targetMaxBytes) return buf;
   }
 

@@ -83,7 +83,7 @@ cd sticko/bot/sticko-audio-bot
 npm install
 ```
 
-*(Installing `libwebp` is optional but recommended on older Termux builds for reliable animated sticker decoding during `!tovid`.)*
+*(Installing `libwebp` provides `img2webp` for smoother sub-frame 30-second audio stickers and `anim_dump` for reliable `!tovid` decoding.)*
 
 To update an existing installation:
 
