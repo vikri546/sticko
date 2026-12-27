@@ -388,7 +388,7 @@ function buildStickerVideoFilter({ fps, scale, isFullSquare, denoise = false }) 
   const fpsFilter = `fps=${fps}:start_time=0:round=near`;
   const crispFlags = 'lanczos+accurate_rnd+full_chroma_int';
   // Klip panjang (denoise) memakai bilinear: tepi lebih halus, file 5-10% lebih kecil.
-  const softUpFlags = `${denoise ? 'bilinear' : 'bicubic'}+accurate_rnd+full_chroma_int`;
+  const softUpFlags = `${scale < 384 ? 'bilinear' : 'bicubic'}+accurate_rnd+full_chroma_int`;
   const cleanFilter = denoise ? ',hqdn3d=1.5:1.2:2.5:2' : '';
   if (isFullSquare) {
     return scale >= 512
@@ -496,24 +496,31 @@ function estimateWebpQualityForBudget(measuredBytes, measuredQ, targetBytes, min
 }
 
 // Tangga kualitas untuk stiker 16-30 detik, urut dari yang terbesar ke terkecil.
-// Aturannya: detail (resolusi internal & quality) dikorbankan lebih dulu, FPS paling terakhir.
+// Keseimbangan: quality dijaga sekitar 20+ selama FPS masih >= 10, karena quality yang terlalu rendah
+// membuat gambar pecah kotak-kotak. Yang diturunkan lebih dulu resolusi internal (lembut, tidak pecah).
+// Ingin lebih lancar: turunkan `q`. Ingin lebih bersih: naikkan `q` (FPS akan turun).
 // Kanvas output selalu 512x512; `scale` hanya resolusi sebelum di-upscale kembali.
 const LONG_STICKER_LADDER = [
   { fps: 24, scale: 512, q: 60 },
   { fps: 20, scale: 512, q: 45 },
-  { fps: 20, scale: 512, q: 20 },
-  { fps: 20, scale: 416, q: 24 },
-  { fps: 20, scale: 352, q: 22 },
-  { fps: 18, scale: 320, q: 20 },
-  { fps: 18, scale: 256, q: 18 },
-  { fps: 15, scale: 256, q: 16 },
-  { fps: 15, scale: 208, q: 14 },
-  { fps: 15, scale: 176, q: 10 },
-  { fps: 15, scale: 144, q: 6 },
-  // Darurat: hanya untuk video yang tidak muat bahkan di detail terendah pada 15 FPS.
-  { fps: 12, scale: 144, q: 4 },
-  { fps: 10, scale: 144, q: 4 },
+  { fps: 20, scale: 448, q: 40 },
+  { fps: 20, scale: 384, q: 36 },
+  { fps: 18, scale: 384, q: 32 },
+  { fps: 18, scale: 320, q: 32 },
+  { fps: 15, scale: 320, q: 30 },
+  { fps: 15, scale: 288, q: 28 },
+  { fps: 15, scale: 256, q: 26 },
+  { fps: 12, scale: 288, q: 26 },
+  { fps: 12, scale: 256, q: 22 },
+  { fps: 12, scale: 224, q: 20 },
+  { fps: 10, scale: 224, q: 20 },
+  { fps: 10, scale: 192, q: 18 },
+  // Darurat: video sangat padat (seluruh frame bergerak terus).
+  { fps: 8, scale: 192, q: 14 },
+  { fps: 8, scale: 160, q: 10 },
+  { fps: 8, scale: 144, q: 5 },
   { fps: 8, scale: 128, q: 2 },
+  { fps: 6, scale: 128, q: 2 },
 ];
 
 // Binary search anak tangga terbaik yang muat di rentang [0, end) untuk satu encoder.
@@ -529,7 +536,7 @@ async function searchLadder(encode, { end, baseFps, targetMaxBytes }) {
       fps: Math.min(baseFps, rung.fps),
       scale: rung.scale,
       q: rung.q,
-      denoise: rung.scale < 512,
+      denoise: rung.scale < 384,
     });
     if (!result.smallest || buf.byteLength < result.smallest.byteLength) result.smallest = buf;
     if (buf.byteLength <= targetMaxBytes) {
