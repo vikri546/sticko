@@ -7,7 +7,9 @@ const VP8X_FLAG_EXIF = 0x08;
 const VP8X_FLAG_ANIM = 0x02;
 
 export const DEFAULT_PACK_NAME = 'pkri';
-export const DEFAULT_AUTHOR_NAME = 'Sticko';
+export const DEFAULT_PUBLISHER_NAME = 'Sticko';
+export const STICKER_WEB_URL = 'https://pkri-sticko.vercel.app/';
+export const DEFAULT_AUTHOR_NAME = `${DEFAULT_PUBLISHER_NAME}\n${STICKER_WEB_URL}`;
 
 function assertWebpBuffer(buf) {
   if (

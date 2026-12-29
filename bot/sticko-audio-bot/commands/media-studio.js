@@ -23,8 +23,10 @@ import {
 import {
   DEFAULT_AUTHOR_NAME,
   DEFAULT_PACK_NAME,
+  DEFAULT_PUBLISHER_NAME,
   injectStickerExif,
   isAnimatedWebp,
+  STICKER_WEB_URL,
 } from '../lib/webp-exif.js';
 import { sysLog } from '../lib/logger.js';
 
@@ -133,6 +135,16 @@ export function resolveTargetMedia(msg, allowedKinds, botUserId = '') {
   return null;
 }
 
+function formatAuthorWithWebLink(rawAuthor) {
+  const base = String(rawAuthor ?? '').trim() || DEFAULT_PUBLISHER_NAME;
+  if (base.includes(STICKER_WEB_URL)) {
+    return base.slice(0, 128);
+  }
+  const suffix = `\n${STICKER_WEB_URL}`;
+  const maxBaseLen = Math.max(128 - suffix.length, 0);
+  return `${base.slice(0, maxBaseLen)}${suffix}`;
+}
+
 export function parseWatermarkArgs(rawArgs, { requireInput = false } = {}) {
   const trimmed = String(rawArgs || '').trim();
   if (!trimmed) {
@@ -142,7 +154,8 @@ export function parseWatermarkArgs(rawArgs, { requireInput = false } = {}) {
   if (trimmed.includes('|')) {
     const [rawPack, ...rest] = trimmed.split('|');
     const packName = rawPack.trim() || DEFAULT_PACK_NAME;
-    const authorName = rest.join('|').trim();
+    const rawAuthor = rest.join('|').trim();
+    const authorName = rawAuthor ? formatAuthorWithWebLink(rawAuthor) : DEFAULT_AUTHOR_NAME;
     return { packName, authorName };
   }
   return { packName: trimmed, authorName: DEFAULT_AUTHOR_NAME };
