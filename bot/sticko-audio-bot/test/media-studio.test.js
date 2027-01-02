@@ -210,8 +210,8 @@ test('strict ! command parser, argument parsers, and media resolver', () => {
   });
 
   assert.deepEqual(parseWatermarkArgs(''), {
-    packName: 'Sticko',
-    authorName: 'pkri\nhttps://pkri-sticko.vercel.app/',
+    packName: 'pkri',
+    authorName: 'Sticko\nhttps://pkri-sticko.vercel.app/',
   });
   assert.equal(parseWatermarkArgs('', { requireInput: true }), null);
   assert.deepEqual(parseWatermarkArgs('Anime|pkri'), {
@@ -220,7 +220,7 @@ test('strict ! command parser, argument parsers, and media resolver', () => {
   });
   assert.deepEqual(parseWatermarkArgs('SoloPack'), {
     packName: 'SoloPack',
-    authorName: 'pkri\nhttps://pkri-sticko.vercel.app/',
+    authorName: 'Sticko\nhttps://pkri-sticko.vercel.app/',
   });
 
   assert.equal(parseMemeArgs(''), null);

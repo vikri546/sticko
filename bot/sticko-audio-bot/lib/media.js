@@ -17,6 +17,7 @@ export const LONG_AUDIO_STICKER_MAX_BYTES = 920 * 1024;
 export const MAX_STICKER_DURATION_SECONDS = 15;
 export const MAX_AUDIO_STICKER_DURATION_SECONDS = 30;
 const FFMPEG_TIMEOUT_MS = 120_000;
+const AUDIO_TAIL_PAD_SECONDS = 0.25;
 
 const FONT_CANDIDATES = [
   process.env.STICKO_FONT_PATH,
@@ -108,6 +109,7 @@ export async function probeMediaInfo(filePath) {
       width: Number(videoStream?.width || 0),
       height: Number(videoStream?.height || 0),
       fps,
+      nominalFps: rFps > 0 && rFps <= 240 ? rFps : 0,
       hasVideo: Boolean(videoStream),
       hasAudio: Boolean(audioStream),
     };
@@ -142,7 +144,7 @@ export async function convertToOpusBuffer(
   inputPath,
   workDir,
   maxSeconds = MAX_STICKER_DURATION_SECONDS,
-  { tailPadSeconds = 0.25 } = {},
+  { tailPadSeconds = AUDIO_TAIL_PAD_SECONDS } = {},
 ) {
   const outPath = path.join(workDir, `sound_${Date.now()}_${Math.floor(Math.random() * 10000)}.ogg`);
   const clampedMax = Math.min(Math.max(Number(maxSeconds) || MAX_STICKER_DURATION_SECONDS, 0.5), 300);
@@ -376,9 +378,9 @@ export function patchAnimatedWebpNoBlendFlags(webpBuffer) {
 
 function resolveTargetStickerFps(sourceFps) {
   if (!Number.isFinite(sourceFps) || sourceFps <= 0) return 24;
-  // Clean 2:1 integer cadence for 60fps videos (30fps), otherwise preserve exact native FPS up to 30fps
-  if (sourceFps > 36) return 30;
-  return Math.max(8, Math.min(Number(sourceFps.toFixed(2)), 30));
+  // Di atas 30 FPS dibagi bilangan bulat (60->30, 50->25, 48->24) agar jarak antar frame tetap rata.
+  const divisor = Math.max(1, Math.ceil(sourceFps / 30.5));
+  return Math.max(8, Math.min(Number((sourceFps / divisor).toFixed(3)), 30));
 }
 
 function buildStickerVideoFilter({ fps, scale, isFullSquare, denoise = false }) {
@@ -387,7 +389,7 @@ function buildStickerVideoFilter({ fps, scale, isFullSquare, denoise = false }) 
   // and `bgra`/`rgba` + `accurate_rnd+full_chroma_int` so BT.709 videos never suffer BT.601 color shift.
   const fpsFilter = `fps=${fps}:start_time=0:round=near`;
   const crispFlags = 'lanczos+accurate_rnd+full_chroma_int';
-  // Klip panjang (denoise) memakai bilinear: tepi lebih halus, file 5-10% lebih kecil.
+  // Resolusi internal kecil memakai bilinear: tepi lebih halus, file lebih kecil.
   const softUpFlags = `${scale < 384 ? 'bilinear' : 'bicubic'}+accurate_rnd+full_chroma_int`;
   const cleanFilter = denoise ? ',hqdn3d=1.5:1.2:2.5:2' : '';
   if (isFullSquare) {
@@ -428,7 +430,7 @@ async function encodeAnimatedStickerWithImg2Webp({
     const outPath = path.join(framesDir, 'out.webp');
     await runBin(
       'img2webp',
-      ['-loop', '0', '-kmin', '9', '-kmax', '16', '-lossy', '-q', String(q), '-m', '2',
+      ['-loop', '0', '-kmin', '9', '-kmax', '16', '-lossy', '-q', String(q), '-m', '4',
         ...frameArgs, '-o', outPath],
       { cwd: framesDir },
     );
@@ -495,90 +497,115 @@ function estimateWebpQualityForBudget(measuredBytes, measuredQ, targetBytes, min
   return Math.min(maxQ, Math.max(minQ, est));
 }
 
-// Tangga kualitas untuk stiker 16-30 detik, urut dari yang terbesar ke terkecil.
-// Keseimbangan: quality dijaga sekitar 20+ selama FPS masih >= 10, karena quality yang terlalu rendah
-// membuat gambar pecah kotak-kotak. Yang diturunkan lebih dulu resolusi internal (lembut, tidak pecah).
-// Ingin lebih lancar: turunkan `q`. Ingin lebih bersih: naikkan `q` (FPS akan turun).
-// Kanvas output selalu 512x512; `scale` hanya resolusi sebelum di-upscale kembali.
-const LONG_STICKER_LADDER = [
-  { fps: 24, scale: 512, q: 60 },
-  { fps: 20, scale: 512, q: 45 },
-  { fps: 20, scale: 448, q: 40 },
-  { fps: 20, scale: 384, q: 36 },
-  { fps: 18, scale: 384, q: 32 },
-  { fps: 18, scale: 320, q: 32 },
-  { fps: 15, scale: 320, q: 30 },
-  { fps: 15, scale: 288, q: 28 },
-  { fps: 15, scale: 256, q: 26 },
-  { fps: 12, scale: 288, q: 26 },
-  { fps: 12, scale: 256, q: 22 },
-  { fps: 12, scale: 224, q: 20 },
-  { fps: 10, scale: 224, q: 20 },
-  { fps: 10, scale: 192, q: 18 },
-  // Darurat: video sangat padat (seluruh frame bergerak terus).
-  { fps: 8, scale: 192, q: 14 },
-  { fps: 8, scale: 160, q: 10 },
-  { fps: 8, scale: 144, q: 5 },
-  { fps: 8, scale: 128, q: 2 },
-  { fps: 6, scale: 128, q: 2 },
+// Tangga kualitas stiker audio, urut dari yang terbesar ke terkecil.
+// `div` = pembagi FPS sumber. Hanya bilangan bulat, supaya gerakan tidak tersendat (judder):
+// sumber 30 FPS -> 30 / 15 / 10, sumber 25 FPS -> 25 / 12,5.
+// `scale` = resolusi internal sebelum di-upscale lagi ke kanvas 512x512.
+const AUDIO_STICKER_LADDER = [
+  { div: 1, scale: 512, q: 70 },
+  { div: 1, scale: 512, q: 55 },
+  { div: 1, scale: 512, q: 40 },
+  // Setengah FPS: pertahankan resolusi penuh 512 selama mungkin (teks dan tepi tetap tajam).
+  { div: 2, scale: 512, q: 60 },
+  { div: 2, scale: 512, q: 45 },
+  { div: 2, scale: 512, q: 35 },
+  { div: 2, scale: 512, q: 28 },
+  { div: 2, scale: 512, q: 22 },
+  { div: 2, scale: 512, q: 17 },
+  { div: 2, scale: 512, q: 13 },
+  { div: 2, scale: 512, q: 10 },
+  { div: 2, scale: 512, q: 7 },
+  { div: 2, scale: 384, q: 9 },
+  { div: 2, scale: 320, q: 9 },
+  { div: 2, scale: 256, q: 10 },
+  // Darurat: klip sangat padat yang tidak muat pada setengah FPS.
+  { div: 3, scale: 384, q: 10 },
+  { div: 3, scale: 256, q: 10 },
+  { div: 3, scale: 192, q: 8 },
+  { div: 3, scale: 160, q: 5 },
+  { div: 3, scale: 128, q: 2 },
 ];
 
-// Binary search anak tangga terbaik yang muat di rentang [0, end) untuk satu encoder.
-async function searchLadder(encode, { end, baseFps, targetMaxBytes }) {
+// Binary search anak tangga terbaik yang muat (sekitar 4-5 kali encode).
+async function searchLadder(encode, { baseFps, targetMaxBytes }) {
   let low = 0;
-  let high = end - 1;
-  const result = { index: -1, buf: null, smallest: null };
+  let high = AUDIO_STICKER_LADDER.length - 1;
+  let fitted = null;
+  let smallest = null;
 
   while (low <= high) {
     const mid = Math.floor((low + high) / 2);
-    const rung = LONG_STICKER_LADDER[mid];
-    const buf = await encode({
-      fps: Math.min(baseFps, rung.fps),
-      scale: rung.scale,
-      q: rung.q,
-      denoise: rung.scale < 384,
-    });
-    if (!result.smallest || buf.byteLength < result.smallest.byteLength) result.smallest = buf;
+    const { div, scale, q } = AUDIO_STICKER_LADDER[mid];
+    // Jangan turun di bawah 10 FPS walau sumbernya sudah ber-FPS rendah.
+    const fps = Math.max(Number((baseFps / div).toFixed(3)), Math.min(baseFps, 10));
+    const buf = await encode({ fps, scale, q });
+    if (!smallest || buf.byteLength < smallest.byteLength) smallest = buf;
     if (buf.byteLength <= targetMaxBytes) {
-      result.index = mid;
-      result.buf = buf;
+      fitted = buf;
       high = mid - 1;
     } else {
       low = mid + 1;
     }
   }
-  return result;
+  return { fitted, smallest };
 }
 
-async function fitLongSticker({ codec, baseFps, targetMaxBytes, ...source }) {
-  const intra = await searchLadder(
-    (rung) => encodeAnimatedStickerPass({ ...source, ...rung, codec, compressionLevel: 4 }),
-    { end: LONG_STICKER_LADDER.length, baseFps, targetMaxBytes },
-  );
-
-  // Coba encoder antar-frame hanya untuk anak tangga yang LEBIH BAIK dari hasil di atas.
-  const end = intra.index < 0 ? LONG_STICKER_LADDER.length : intra.index;
-  if (end > 0 && (await hasImg2Webp())) {
-    try {
-      const inter = await searchLadder(
-        (rung) => encodeAnimatedStickerWithImg2Webp({ ...source, ...rung }),
-        { end, baseFps, targetMaxBytes },
-      );
-      if (inter.buf) return inter.buf;
-    } catch (err) {
-      sysLog.warn(`img2webp gagal, memakai hasil FFmpeg: ${err?.message || err}`);
-    }
+// Decode + perkecil sumber (mis. 4K) SEKALI ke file lossless 512px, lalu semua percobaan memakainya.
+async function createStickerProxy({ inputPath, workDir, baseFps, targetSeconds }) {
+  const proxyPath = path.join(workDir, `proxy_${Date.now()}.mkv`);
+  try {
+    await runBin('ffmpeg', [
+      '-y', '-i', inputPath, '-an', '-t', String(targetSeconds),
+      '-vf',
+      `fps=${baseFps}:start_time=0:round=near,scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos+accurate_rnd+full_chroma_int,format=bgra,tpad=stop_mode=clone:stop_duration=${targetSeconds}`,
+      '-c:v', 'ffv1', proxyPath,
+    ]);
+    return proxyPath;
+  } catch (err) {
+    sysLog.warn(`Proxy stiker gagal, memakai file asli: ${err?.message || err}`);
+    return inputPath;
   }
-  return intra.buf || intra.smallest;
+}
+
+async function fitAudioSticker({ codec, baseFps, targetMaxBytes, ...source }) {
+  const inputPath = await createStickerProxy({ ...source, baseFps });
+  const input = { ...source, inputPath, maxSeconds: source.targetSeconds };
+  const options = { baseFps, targetMaxBytes };
+
+  // `img2webp` jauh lebih hemat (sekitar 1,6x pada video asli), jadi jadi pilihan utama.
+  if (await hasImg2Webp()) {
+    try {
+      const { fitted } = await searchLadder(
+        (rung) => encodeAnimatedStickerWithImg2Webp({ ...input, ...rung }),
+        options,
+      );
+      if (fitted) return fitted;
+    } catch (err) {
+      sysLog.warn(`img2webp gagal, memakai FFmpeg: ${err?.message || err}`);
+    }
+  } else {
+    sysLog.warn('img2webp tidak ditemukan (pkg install libwebp): kualitas stiker audio turun jauh.');
+  }
+
+  const { fitted, smallest } = await searchLadder(
+    (rung) => encodeAnimatedStickerPass({ ...input, ...rung, codec, compressionLevel: 4 }),
+    options,
+  );
+  return fitted || smallest;
 }
 
 // Prioritizes smooth high FPS with clean independent `libwebp` frames (full 512px, zero ghosting
-// drift, accurate BT.709->RGB colors): <=15s stays under 500 KB (496 KB raw), while 16-30s audio
-// stickers use up to ~920 KB and go through LONG_STICKER_LADDER (FPS first, detail second).
+// drift, accurate BT.709->RGB colors): stiker biasa tetap di bawah 500 KB (496 KB raw), sedangkan
+// stiker audio (berapapun durasinya) memakai ~920 KB lewat AUDIO_STICKER_LADDER.
 export async function convertVideoToAnimatedWebpBuffer(
   inputPath,
   workDir,
-  { maxSeconds = MAX_STICKER_DURATION_SECONDS, maxBytes } = {},
+  {
+    maxSeconds = MAX_STICKER_DURATION_SECONDS,
+    maxBytes,
+    // WAJIB `true` untuk stiker audio yang `maxSeconds`-nya <= 15.
+    audioSticker = Number(maxSeconds) > MAX_STICKER_DURATION_SECONDS,
+  } = {},
 ) {
   const clampedMaxSeconds = Math.min(
     Math.max(Number(maxSeconds) || MAX_STICKER_DURATION_SECONDS, 0.5),
@@ -588,23 +615,33 @@ export async function convertVideoToAnimatedWebpBuffer(
     probeMediaInfo(inputPath),
     resolveAnimatedWebpCodec(),
   ]);
-  const baseFps = resolveTargetStickerFps(info.fps);
+  // Video unduhan sering punya FPS rata-rata ganjil (mis. 29,14 padahal 30). Memakai angka itu
+  // membuat frame terlewat berkala, jadi pakai FPS nominal bila selisihnya kecil.
+  const isNearNominal = info.nominalFps > 0 && Math.abs(info.nominalFps - info.fps) < info.nominalFps * 0.1;
+  const baseFps = resolveTargetStickerFps(isNearNominal ? info.nominalFps : info.fps);
   const rawVideoDuration = info.videoDuration > 0 ? info.videoDuration : info.duration;
   const effectiveDuration =
     rawVideoDuration > 0 ? Math.min(rawVideoDuration, clampedMaxSeconds) : clampedMaxSeconds;
-  const isLongClip = effectiveDuration > MAX_STICKER_DURATION_SECONDS + 0.5;
+  const useAudioBudget = audioSticker || effectiveDuration > MAX_STICKER_DURATION_SECONDS + 0.5;
   const targetMaxBytes =
     Number.isFinite(Number(maxBytes)) && Number(maxBytes) > 0
       ? Math.round(Number(maxBytes))
-      : isLongClip
+      : useAudioBudget
         ? LONG_AUDIO_STICKER_MAX_BYTES
         : ANIMATED_STICKER_MAX_BYTES;
   const aspect = info.width > 0 && info.height > 0 ? info.width / info.height : 0;
   const isFullSquare = aspect >= 0.96 && aspect <= 1.04;
   const safeTargetBytes = Math.floor(targetMaxBytes * 0.965);
 
-  if (isLongClip) {
-    return fitLongSticker({
+  if (useAudioBudget) {
+    // Animasi harus sepanjang audionya (termasuk jeda hening di akhir dari `convertToOpusBuffer`),
+    // kalau tidak, gambar mengulang dari awal sementara suara masih berjalan.
+    const longest = Math.max(rawVideoDuration, info.audioDuration) || clampedMaxSeconds;
+    const targetSeconds = Number(
+      (Math.min(longest, clampedMaxSeconds) + (info.hasAudio ? AUDIO_TAIL_PAD_SECONDS : 0)).toFixed(3),
+    );
+    return fitAudioSticker({
+      targetSeconds,
       inputPath,
       workDir,
       codec,

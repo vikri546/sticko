@@ -365,7 +365,7 @@ test('!sa keeps strict A/V sync: trims audio cleanly before tail cushion, preser
       `Expected 0.5s audio start offset to stay silent in first 400ms, got ${leadDb} dB`,
     );
 
-    // 3. Mismatched stream lengths (4s video + 8s audio) must cap !sa audio to exact 4s video timeline
+    // 3. Mismatched stream lengths (4s video + 8s audio): WebP extends via tpad to match full audio up to 30s
     const vidMismatch = path.join(workDir, 'clip_mismatch.mp4');
     await execFileAsync('ffmpeg', [
       '-y',
@@ -393,6 +393,7 @@ test('!sa keeps strict A/V sync: trims audio cleanly before tail cushion, preser
     ]);
     const mismatchBuf = await fs.promises.readFile(vidMismatch);
     let capturedMismatchSeconds = 0;
+    let capturedMismatchWebp = null;
     const sender = createMediaSender({ rememberSentMessage: () => {} });
     const router = createCommandRouter({
       sender,
@@ -410,6 +411,7 @@ test('!sa keeps strict A/V sync: trims audio cleanly before tail cushion, preser
         message: { conversation: content?.text || '' },
       }),
       relayMessage: async (_jid, payload) => {
+        capturedMismatchWebp = payload?.stickerMessage || null;
         const audio = payload?.stickerMessage?.[Symbol.for('sticko.soundStickerAudioMessage')];
         if (audio) capturedMismatchSeconds = audio.seconds;
       },
@@ -423,10 +425,10 @@ test('!sa keeps strict A/V sync: trims audio cleanly before tail cushion, preser
       replyJid: '628598@s.whatsapp.net',
       rawRemoteJid: '628598@s.whatsapp.net',
     });
-    assert.equal(
-      capturedMismatchSeconds,
-      4,
-      `!sa must cap oversized 8s audio track to exact 4s video duration (got ${capturedMismatchSeconds}s)`,
+    assert.ok(capturedMismatchWebp, '!sa mismatch clip must send sound sticker');
+    assert.ok(
+      capturedMismatchSeconds >= 8 && capturedMismatchSeconds <= 9,
+      `!sa must preserve full 8s audio alongside tpad-extended WebP (got ${capturedMismatchSeconds}s)`,
     );
   } finally {
     await cleanupDir(workDir);

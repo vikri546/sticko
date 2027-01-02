@@ -391,16 +391,15 @@ export const channelStudioCommands = [
           }
 
           if (info.hasAudio) {
-            const syncedMaxSeconds =
-              info.videoDuration > 0
-                ? Math.min(info.videoDuration, MAX_AUDIO_STICKER_DURATION_SECONDS)
-                : MAX_AUDIO_STICKER_DURATION_SECONDS;
-            const [rawWebp, { opusBuffer, actualSeconds }] = await Promise.all([
-              convertVideoToAnimatedWebpBuffer(inputPath, workDir, {
-                maxSeconds: syncedMaxSeconds,
-              }),
-              convertToOpusBuffer(inputPath, workDir, syncedMaxSeconds),
-            ]);
+            const rawWebp = await convertVideoToAnimatedWebpBuffer(inputPath, workDir, {
+              maxSeconds: 30,
+              audioSticker: true,
+            });
+            const { opusBuffer, actualSeconds } = await convertToOpusBuffer(
+              inputPath,
+              workDir,
+              30,
+            );
             const webpBuffer = injectStickerExif(rawWebp, wm);
             postedMsgId = await sender.sendSoundStickerToNewsletter(sock, channel.jid, {
               webpBuffer,
